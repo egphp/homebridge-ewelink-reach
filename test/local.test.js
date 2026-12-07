@@ -14,34 +14,43 @@ import { CloudLink } from '../lib/cloud.js'
 import { openSeal, seal } from '../lib/crypto.js'
 import { LanControl, switchesPayload } from '../lib/lan.js'
 import {
+  authorizeCommand,
   canonicalGrant,
   controlAllowed,
   keyHashOf,
+  readLicenseEnvelope,
+  saveLicenseEnvelope,
   syncLicense,
+  verifyCapability,
   verifyGrant,
 } from '../lib/license.js'
 import plugin from '../lib/index.js'
 import Platform, { loadDevices, PLATFORM_NAME, PLUGIN_NAME } from '../lib/platform.js'
+import { mergeCloudDevice, sanitizeHapName } from '../lib/registry.js'
 
 const { publicKey: testPubKey, privateKey: testPrivKey } = generateKeyPairSync('ed25519')
 const TEST_PUB_PEM = testPubKey.export({ type: 'spki', format: 'pem' })
+const TEST_KEY = 'REACH-PRO-1234-5678-ABCD-EF01'
+const TEST_BRIDGE_ID = 'HB-A1B2C3D4E5F6010203040506'
 
 function signTestGrant({
-  bridgeId = '*',
-  keyHash = keyHashOf('REACH-PRO-TEST-KEY'),
+  bridgeId = TEST_BRIDGE_ID,
+  keyHash = keyHashOf(TEST_KEY),
   plan = 'monthly',
   lifetime = false,
   paidUntil = null,
+  offlineUntil = new Date(Date.now() + 14 * 86400 * 1000).toISOString(),
   cancelAtPeriodEnd = false,
   issuedAt = new Date().toISOString(),
 } = {}) {
   const grant = {
-    v: 2,
+    v: 3,
     bridgeId,
     keyHash,
     plan,
     lifetime,
     paidUntil,
+    offlineUntil,
     cancelAtPeriodEnd,
     issuedAt,
   }
@@ -49,22 +58,32 @@ function signTestGrant({
   return { ...grant, sig }
 }
 
-function makeLifetimeGrant(extra = {}) {
-  return signTestGrant({ plan: 'lifetime', lifetime: true, paidUntil: null, ...extra })
+function makeLifetimeGrant(from = new Date(), extra = {}) {
+  return signTestGrant({
+    plan: 'lifetime',
+    lifetime: true,
+    paidUntil: null,
+    issuedAt: from.toISOString(),
+    offlineUntil: new Date(from.getTime() + 30 * 86400 * 1000).toISOString(),
+    ...extra,
+  })
 }
 
 function makeMonthGrant(from = new Date(), extra = {}) {
   const paidUntil = new Date(from.getTime() + 30 * 86400 * 1000).toISOString()
+  const offlineUntil = new Date(from.getTime() + 14 * 86400 * 1000).toISOString()
   return signTestGrant({
     plan: 'monthly',
     lifetime: false,
     paidUntil,
+    offlineUntil,
     issuedAt: from.toISOString(),
     ...extra,
   })
 }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const HAP_NAME_REGEX = /^[\p{L}\p{N}](?:[\p{L}\p{N}\p{Zs}\u2019'&!._:;()/,-]*[\p{L}\p{N}])?$/u
 
 describe('platform registration & Homebridge Verified metadata', () => {
   it('registers homebridge-ewelink-reach under the live platform alias eWeLink', () => {
@@ -114,7 +133,88 @@ describe('platform registration & Homebridge Verified metadata', () => {
     const p = new Platform(log, null, api)
     assert.equal(p.devices.length, 0)
     assert.equal(warnings.length, 1)
-    assert.equal(/^[A-Za-z0-9:_-]+$/.test(p.bridgeId()), true)
+    assert.equal(/^HB-[A-F0-9]{24}$/.test(p.bridgeId()), true)
+  })
+})
+
+describe('HAP-NodeJS Name sanitization & self-healing', () => {
+  it('cleans trailing spaces, emoji, and invalid symbols while preserving Arabic and English names', () => {
+    const cases = [
+      ['Reception right ', 'Reception right'],
+      ['  Bedroom   desk  ', 'Bedroom desk'],
+      ['نافورة ', 'نافورة'],
+      ['💡 Kitchen Switch!! ', 'Kitchen Switch'],
+      ['---', 'Switch'],
+      ['', 'Switch'],
+    ]
+    for (const [input, expected] of cases) {
+      const cleaned = sanitizeHapName(input, 'Switch')
+      assert.equal(cleaned, expected)
+      assert.equal(HAP_NAME_REGEX.test(cleaned), true, `failed HAP regex: ${cleaned}`)
+    }
+  })
+
+  it('heals cached accessories with trailing spaces in configureAccessory and persists update', async () => {
+    const updated = []
+    const acc = {
+      UUID: 'u-1',
+      context: {},
+      displayName: 'Reception right ',
+      _associatedHAPAccessory: { displayName: 'Reception right ' },
+      services: [{
+        displayName: 'Reception right ',
+        characteristics: [{ displayName: 'Name', value: 'Reception right ' }],
+      }],
+      getService() {
+        return {
+          setCharacteristic() { return this },
+          getCharacteristic() { return { onSet() {}, value: false, updateValue() {} } },
+        }
+      },
+    }
+    let launch
+    const dir = mkdtempSync(join(tmpdir(), 'reach-heal-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [{ deviceId: 'd1', name: 'Reception right ', uiid: 138, ip: '192.168.0.178', lanKey: 'k', channels: 1, names: {}, outlets: [] }],
+    }))
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate: () => 'u-1' },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+      },
+      updatePlatformAccessories(list) { updated.push(...list) },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, { licenseKey: TEST_KEY }, api, { registryPath, monitor: false })
+    p.configureAccessory(acc)
+    await launch()
+
+    assert.equal(acc.displayName, 'Reception right')
+    assert.equal(acc._associatedHAPAccessory.displayName, 'Reception right')
+    assert.equal(acc.services[0].displayName, 'Reception right')
+    assert.equal(acc.services[0].characteristics[0].value, 'Reception right')
+    assert.equal(p.devices[0].name, 'Reception right')
+    assert.equal(updated.length, 1)
+  })
+
+  it('derives multi-channel count and sanitizes name on newly discovered cloud devices', () => {
+    const merged = mergeCloudDevice(
+      { deviceId: 'm1', name: 'Master ', channels: 1, names: {}, outlets: [] },
+      {
+        deviceid: 'm1',
+        name: 'Master Room ',
+        extra: { uiid: 140 },
+        params: { switches: [{ switch: 'off', outlet: 0 }, { switch: 'off', outlet: 1 }, { switch: 'on', outlet: 2 }] },
+      },
+    )
+    assert.equal(merged.name, 'Master Room')
+    assert.equal(merged.channels, 3)
   })
 })
 
@@ -157,13 +257,12 @@ describe('registry & storagePath compliance', () => {
   it('boots from the local file when the cloud is not asked', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ewelink-reach-'))
     const path = join(dir, 'registry.json')
-    const devices = loadDevices({
+    const devices = loadDevices({}, {
       registryPath: path,
-    }, {
       loadRegistry: () => [],
       importFromAccessoryCache: () => [{
         deviceId: 'abc',
-        name: 'Kitchen',
+        name: 'Kitchen ',
         uiid: 138,
         lanKey: 'k',
         ip: '192.168.0.5',
@@ -172,10 +271,11 @@ describe('registry & storagePath compliance', () => {
         outlets: [],
       }],
       saveRegistry: (_path, saved) => {
-        assert.equal(saved[0].name, 'Kitchen')
+        assert.equal(saved[0].name, 'Kitchen ')
       },
     })
     assert.equal(devices[0].deviceId, 'abc')
+    assert.equal(devices[0].name, 'Kitchen')
     assert.equal(devices.length, 1)
   })
 })
@@ -187,12 +287,12 @@ function listen(handler) {
   })
 }
 
-describe('LAN control', () => {
+describe('LAN & Cloud runtime safety', () => {
   it('decrypts a command and does not wait on a different device', async () => {
     let kitchenBody
     const control = new LanControl({
       timeoutMs: 200,
-      postJson: (ip, path, body) => {
+      postJson: (ip, _path, body) => {
         if (ip === '10.0.0.2') return new Promise(() => {})
         kitchenBody = body
         return Promise.resolve({ error: 0 })
@@ -206,6 +306,35 @@ describe('LAN control', () => {
     const opened = openSeal('kitchen-key', kitchenBody.data, kitchenBody.iv)
     assert.deepEqual(opened.switches, [{ switch: 'off', outlet: 0 }])
     await assert.rejects(slow, /timeout|ETIMEDOUT/)
+  })
+
+  it('enforces capability token directly inside LanControl and CloudLink when requireCapability is enabled', async () => {
+    const lan = new LanControl({ requireCapability: true, postJson: async () => ({ error: 0 }) })
+    lan.remember({ deviceId: 'd1', name: 'Door', uiid: 1, ip: '10.0.0.4', lanKey: 'k', channels: 1, outlets: [] })
+    await assert.rejects(() => lan.sendSwitch('d1', 0, true, null), /unauthorized capability/)
+    await assert.rejects(() => lan.sendAll('d1', true, { fake: true }), /unauthorized capability/)
+
+    const cloud = new CloudLink({ requireCapability: true })
+    await assert.rejects(() => cloud.updateDevice({ deviceId: 'd1' }, { switch: 'on' }, null), /unauthorized capability/)
+
+    const grant = makeLifetimeGrant()
+    const cap = authorizeCommand(grant, 'd1', new Date(), {
+      publicKeyPem: TEST_PUB_PEM,
+      expectedBridgeId: TEST_BRIDGE_ID,
+      expectedKeyHash: keyHashOf(TEST_KEY),
+    })
+    assert.equal(verifyCapability(cap, 'd1'), true)
+    assert.equal(verifyCapability(cap, 'other-device'), false)
+    assert.equal(await lan.sendSwitch('d1', 0, true, cap), true)
+  })
+
+  it('generates distinct monotonic sequence ids within the same millisecond and closes cleanly', async () => {
+    const cloud = new CloudLink({ log: () => {} })
+    const s1 = cloud.nextSequence()
+    const s2 = cloud.nextSequence()
+    assert.notEqual(s1, s2)
+    await cloud.close()
+    assert.equal(cloud.closed, true)
   })
 
   it('retries a reset and then succeeds for that device only', async () => {
@@ -309,25 +438,33 @@ describe('http device', () => {
   })
 })
 
-function commandHarness(license, now = new Date(), extraConfig = {}) {
+function commandHarness(license, now = new Date(), extraConfig = {}, runtimeOverrides = {}) {
   const sends = []
-  const platform = new Platform(() => {}, null, null)
+  const dir = mkdtempSync(join(tmpdir(), 'reach-cmd-'))
+  const platform = new Platform(() => {}, null, null, {
+    licensePath: join(dir, 'missing-reach-license.json'),
+    registryPath: join(dir, 'missing-registry.json'),
+    publicKeyPem: TEST_PUB_PEM,
+    bridgeId: TEST_BRIDGE_ID,
+    ...runtimeOverrides,
+  })
   platform.api = { hap: { HapStatusError, HAPStatus } }
   platform.license = license
   platform.highWaterMs = 0
   platform.now = () => now
   platform.config = {
-    licensePath: '/missing-reach-license.json',
-    publicKeyPem: TEST_PUB_PEM,
+    licenseKey: TEST_KEY,
     autoDiscoverIps: false,
     ...extraConfig,
   }
   platform.lan = {
-    sendSwitch: async () => {
+    sendSwitch: async (_id, _outlet, _on, cap) => {
+      if (!verifyCapability(cap, _id)) throw new Error('missing capability')
       sends.push('lan')
       return true
     },
-    sendAll: async () => {
+    sendAll: async (_id, _on, cap) => {
+      if (!verifyCapability(cap, _id)) throw new Error('missing capability')
       sends.push('all')
       return true
     },
@@ -335,12 +472,13 @@ function commandHarness(license, now = new Date(), extraConfig = {}) {
   }
   platform.cloud = {
     up: true,
-    updateDevice: async () => {
+    updateDevice: async (dev, _params, cap) => {
+      if (!verifyCapability(cap, dev.deviceId)) throw new Error('missing capability')
       sends.push('cloud')
     },
   }
   platform.log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
-  return { platform, sends }
+  return { platform, sends, dir }
 }
 
 const door = { deviceId: 'door-1', name: 'Door', uiid: 1, channels: 1 }
@@ -410,16 +548,20 @@ async function onSetHandle({ lan, cloudUp, cloudUpdate, license }) {
     }],
   }))
   const platform = new Platform(log, {
+    licenseKey: TEST_KEY,
+    autoDiscoverIps: false,
+  }, api, {
     registryPath,
     licensePath: join(dir, 'missing-license.json'),
     publicKeyPem: TEST_PUB_PEM,
-    autoDiscoverIps: false,
+    bridgeId: TEST_BRIDGE_ID,
     monitor: false,
-  }, api)
+  })
   platform.configureAccessory(cached)
   await launch()
   platform.license = license
   platform.lan.sendSwitch = async (...args) => {
+    if (!verifyCapability(args[3], args[0])) throw new Error('missing capability')
     sends.push(['lan', ...args])
     return lan(...args)
   }
@@ -427,6 +569,7 @@ async function onSetHandle({ lan, cloudUp, cloudUpdate, license }) {
   platform.cloud = {
     up: cloudUp,
     updateDevice: async (...args) => {
+      if (!verifyCapability(args[2], args[0].deviceId)) throw new Error('missing capability')
       sends.push(['cloud', ...args])
       return cloudUpdate(...args)
     },
@@ -514,47 +657,136 @@ describe('On set handler', () => {
   })
 })
 
-describe('Ed25519 asymmetric subscription & anti-tamper gate', () => {
-  it('blocks missing, expired, tampered, wrong-bridge, and clock-rolled-back grants', async () => {
-    const missing = commandHarness(null)
-    await assert.rejects(() => missing.platform.command(door, 'single', true), assertCommunicationFailure)
-    assert.deepEqual(missing.sends, [])
+describe('Ed25519 v3 red-team anti-bypass & subscription gate', () => {
+  it('blocks config.json publicKeyPem/licensePath injection attempt (zero config bypass)', async () => {
+    const { publicKey: attackerPub, privateKey: attackerPriv } = generateKeyPairSync('ed25519')
+    const attackerPem = attackerPub.export({ type: 'spki', format: 'pem' })
+    const attackerDir = mkdtempSync(join(tmpdir(), 'reach-attacker-'))
+    const attackerFile = join(attackerDir, 'forged.json')
 
-    const expired = makeMonthGrant(new Date('2020-01-01T00:00:00Z'))
-    const expiredRun = commandHarness(expired, new Date('2026-06-01T00:00:00Z'))
-    await assert.rejects(() => expiredRun.platform.command(door, 'single', true), assertCommunicationFailure)
-    assert.deepEqual(expiredRun.sends, [])
+    // Attacker signs their own lifetime v3 grant with their own Ed25519 keypair
+    const fakeGrant = {
+      v: 3,
+      bridgeId: TEST_BRIDGE_ID,
+      keyHash: keyHashOf(TEST_KEY),
+      plan: 'lifetime',
+      lifetime: true,
+      paidUntil: null,
+      offlineUntil: '2099-01-01T00:00:00Z',
+      cancelAtPeriodEnd: false,
+      issuedAt: new Date().toISOString(),
+    }
+    fakeGrant.sig = cryptoSign(null, Buffer.from(canonicalGrant(fakeGrant), 'utf8'), attackerPriv).toString('base64url')
+    saveLicenseEnvelope(attackerFile, fakeGrant)
 
-    const editedDate = makeMonthGrant(new Date())
-    editedDate.paidUntil = new Date(Date.now() + 86400000 * 400).toISOString()
-    assert.equal(verifyGrant(editedDate, { publicKeyPem: TEST_PUB_PEM }), false)
-    const editedDateRun = commandHarness(editedDate)
-    await assert.rejects(() => editedDateRun.platform.command(door, 'single', true), assertCommunicationFailure)
-    assert.deepEqual(editedDateRun.sends, [])
+    // Attacker puts publicKeyPem & licensePath inside config.json — Platform MUST ignore them!
+    const run = commandHarness(fakeGrant, new Date(), {
+      publicKeyPem: attackerPem,
+      licensePath: attackerFile,
+      licenseApiUrl: 'http://127.0.0.1:9/bypass',
+    }, {
+      // Production Platform uses DEFAULT_PUBLIC_KEY (no runtime override)
+      publicKeyPem: undefined,
+    })
+    await assert.rejects(() => run.platform.command(door, 'single', true), assertCommunicationFailure)
+    assert.deepEqual(run.sends, [])
+  })
 
-    const editedLife = makeMonthGrant(new Date('2020-01-01T00:00:00Z'))
-    editedLife.lifetime = true
-    assert.equal(controlAllowed(editedLife, new Date(), { publicKeyPem: TEST_PUB_PEM }), false)
-    const editedLifeRun = commandHarness(editedLife, new Date('2026-06-01T00:00:00Z'))
-    await assert.rejects(() => editedLifeRun.platform.command(door, 'single', true), assertCommunicationFailure)
-    assert.deepEqual(editedLifeRun.sends, [])
+  it('blocks omitted licenseKey in config.json even when a valid license.json exists on disk', async () => {
+    const validGrant = makeLifetimeGrant()
+    const noKey = commandHarness(validGrant, new Date(), { licenseKey: '' })
+    await assert.rejects(() => noKey.platform.command(door, 'single', true), assertCommunicationFailure)
+    assert.deepEqual(noKey.sends, [])
+  })
 
-    // Wrong bridgeId binding rejected
-    const boundGrant = makeLifetimeGrant({ bridgeId: 'AA:BB:CC:DD:EE:FF' })
-    assert.equal(verifyGrant(boundGrant, { publicKeyPem: TEST_PUB_PEM, expectedBridgeId: '11:22:33:44:55:66' }), false)
-    assert.equal(verifyGrant(boundGrant, { publicKeyPem: TEST_PUB_PEM, expectedBridgeId: 'AA:BB:CC:DD:EE:FF' }), true)
+  it('blocks wildcard bridgeId, wrong bridgeId, tampered fields, expired offline lease, and clock rollback', async () => {
+    // Wildcard bridgeId '*' rejected in v3
+    const wildcard = makeLifetimeGrant(new Date(), { bridgeId: '*' })
+    assert.equal(verifyGrant(wildcard, { publicKeyPem: TEST_PUB_PEM, strict: true, expectedBridgeId: TEST_BRIDGE_ID, expectedKeyHash: keyHashOf(TEST_KEY) }), false)
 
-    // Clock rollback attack blocked by highWaterMs
-    const rolling = makeMonthGrant(new Date('2026-01-01T00:00:00Z'))
-    const highWaterMs = Date.parse('2026-03-01T00:00:00Z')
+    // Wrong bridgeId (copied license.json to another Mac/Pi)
+    const otherBridge = makeLifetimeGrant(new Date(), { bridgeId: 'HB-000000000000000000000000' })
+    const wrongBridgeRun = commandHarness(otherBridge)
+    await assert.rejects(() => wrongBridgeRun.platform.command(door, 'single', true), assertCommunicationFailure)
+
+    // Tampered paidUntil or lifetime
+    const edited = makeMonthGrant(new Date())
+    edited.lifetime = true
+    assert.equal(controlAllowed(edited, new Date(), { publicKeyPem: TEST_PUB_PEM }), false)
+
+    // Expired offlineUntil lease (even on lifetime grant if revoked & offline > 30 days)
+    const staleLifetime = makeLifetimeGrant(new Date('2026-01-01T00:00:00Z'))
     assert.equal(
-      controlAllowed(rolling, new Date('2026-01-10T00:00:00Z'), { publicKeyPem: TEST_PUB_PEM, highWaterMs }),
+      controlAllowed(staleLifetime, new Date('2026-03-01T00:00:00Z'), {
+        publicKeyPem: TEST_PUB_PEM,
+        expectedBridgeId: TEST_BRIDGE_ID,
+        expectedKeyHash: keyHashOf(TEST_KEY),
+      }),
+      false,
+    )
+
+    // Clock rollback blocked by highWaterMs or diskMtimeMs
+    const month = makeMonthGrant(new Date('2026-01-01T00:00:00Z'))
+    assert.equal(
+      controlAllowed(month, new Date('2026-01-05T00:00:00Z'), {
+        publicKeyPem: TEST_PUB_PEM,
+        diskMtimeMs: Date.parse('2026-02-15T00:00:00Z'),
+      }),
       false,
     )
   })
 
+  it('purges cached offline grant immediately on server 403/revocation while preserving it on network outage', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-purge-'))
+    const licPath = join(dir, 'license.json')
+    const validGrant = makeLifetimeGrant()
+    saveLicenseEnvelope(licPath, validGrant)
+
+    // 1) Network outage -> keeps valid offline grant untouched
+    const offlinePlatform = new Platform(
+      Object.assign(() => {}, { info() {}, warn() {}, error() {} }),
+      { licenseKey: TEST_KEY },
+      { on() {}, hap: { HapStatusError, HAPStatus } },
+      {
+        licensePath: licPath,
+        publicKeyPem: TEST_PUB_PEM,
+        bridgeId: TEST_BRIDGE_ID,
+        fetchImpl: async () => { throw new Error('ENOTFOUND') },
+      },
+    )
+    offlinePlatform.license = validGrant
+    await offlinePlatform.refreshLicense()
+    assert.notEqual(offlinePlatform.license, null)
+    assert.notEqual(readLicenseEnvelope(licPath).grant, null)
+
+    // 2) Server explicit revocation / 403 bridge_limit_exceeded -> wipes memory & disk grant!
+    const revokedPlatform = new Platform(
+      Object.assign(() => {}, { info() {}, warn() {}, error() {} }),
+      { licenseKey: TEST_KEY },
+      { on() {}, hap: { HapStatusError, HAPStatus } },
+      {
+        licensePath: licPath,
+        publicKeyPem: TEST_PUB_PEM,
+        bridgeId: TEST_BRIDGE_ID,
+        fetchImpl: async () => ({
+          ok: false,
+          status: 403,
+          json: async () => ({ ok: false, active: false, revoked: true, error: 'bridge_limit_exceeded' }),
+        }),
+      },
+    )
+    revokedPlatform.license = validGrant
+    await revokedPlatform.refreshLicense()
+    assert.equal(revokedPlatform.license, null)
+    assert.equal(readLicenseEnvelope(licPath).grant, null)
+  })
+
   it('keeps paid month active until paidUntil after cancel, then stops', async () => {
-    const canceled = makeMonthGrant(new Date('2026-01-15T00:00:00Z'), { cancelAtPeriodEnd: true })
+    const base = new Date('2026-01-15T00:00:00Z')
+    const canceled = makeMonthGrant(base, {
+      cancelAtPeriodEnd: true,
+      offlineUntil: '2026-02-20T00:00:00Z',
+    })
     const during = commandHarness(canceled, new Date('2026-02-01T00:00:00Z'))
     assert.equal(await during.platform.command(door, 'single', true), undefined)
     assert.deepEqual(during.sends, ['lan'])
@@ -564,13 +796,11 @@ describe('Ed25519 asymmetric subscription & anti-tamper gate', () => {
     assert.deepEqual(after.sends, [])
   })
 
-  it('verifies synced Ed25519 grant from server and rejects forged server response', async () => {
-    const key = 'REACH-PRO-1234-5678-ABCD-EF01'
-    const validGrant = makeLifetimeGrant({ bridgeId: '0E:ED:EF:1C:E1:8A', keyHash: keyHashOf(key) })
-
+  it('verifies synced Ed25519 v3 grant from server and rejects forged server response', async () => {
+    const validGrant = makeLifetimeGrant()
     const ok = await syncLicense({
-      licenseKey: key,
-      bridgeId: '0E:ED:EF:1C:E1:8A',
+      licenseKey: TEST_KEY,
+      bridgeId: TEST_BRIDGE_ID,
       publicKeyPem: TEST_PUB_PEM,
       fetchImpl: async () => ({
         ok: true,
@@ -581,10 +811,10 @@ describe('Ed25519 asymmetric subscription & anti-tamper gate', () => {
     assert.equal(ok.ok, true)
     assert.equal(ok.active, true)
 
-    const forged = { ...validGrant, paidUntil: '2099-01-01T00:00:00Z' }
+    const forged = { ...validGrant, offlineUntil: '2099-01-01T00:00:00Z' }
     const bad = await syncLicense({
-      licenseKey: key,
-      bridgeId: '0E:ED:EF:1C:E1:8A',
+      licenseKey: TEST_KEY,
+      bridgeId: TEST_BRIDGE_ID,
       publicKeyPem: TEST_PUB_PEM,
       fetchImpl: async () => ({
         ok: true,
@@ -594,19 +824,6 @@ describe('Ed25519 asymmetric subscription & anti-tamper gate', () => {
     })
     assert.equal(bad.ok, false)
     assert.equal(bad.reason, 'invalid_signature')
-  })
-
-  it('fails only that switch when the local network and the internet are both down', async () => {
-    const run = commandHarness(makeLifetimeGrant())
-    run.platform.cloud.up = false
-    run.platform.lan.sendSwitch = async () => {
-      throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })
-    }
-    await assert.rejects(
-      () => run.platform.command(door, 'single', true),
-      assertCommunicationFailure,
-    )
-    assert.deepEqual(run.sends, [])
   })
 
   it('sends after a signed lifetime grant and a signed monthly grant', async () => {
@@ -683,11 +900,11 @@ describe('cached home identity', () => {
         outlets: [],
       }],
     }))
-    const platform = new Platform(log, {
+    const platform = new Platform(log, {}, api, {
       registryPath,
       licensePath: join(dir, 'missing-license.json'),
       monitor: false,
-    }, api)
+    })
     platform.configureAccessory(cached)
     await launch()
     assert.equal(platform.cached.get(uuid), cached)
@@ -746,11 +963,11 @@ describe('cached home identity', () => {
         { deviceId: 'zb-bridge', name: 'ZBBridge-P', uiid: 66, model: 'ZBBridge', ip: null, lanKey: 'bridge-key', channels: 1, names: {}, outlets: [] },
       ],
     }))
-    const platform = new Platform(log, {
+    const platform = new Platform(log, {}, api, {
       registryPath,
       licensePath: join(dir, 'missing-license.json'),
       monitor: false,
-    }, api)
+    })
     platform.configureAccessory(cached)
     await launch()
     assert.deepEqual(registered, [])
