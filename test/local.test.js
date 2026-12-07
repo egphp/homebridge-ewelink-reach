@@ -1,7 +1,8 @@
 import http from 'node:http'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -29,6 +30,37 @@ describe('platform registration', () => {
     assert.equal(calls[0][0], 'homebridge-ewelink-local')
     assert.equal(calls[0][1], 'eWeLink')
     assert.equal(calls[0][2], Platform)
+  })
+})
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+
+function mentionsBothModes(text) {
+  const lower = text.toLowerCase()
+  const localWithoutInternet = lower.includes('no internet') && (lower.includes('local network') || lower.includes('local control'))
+  const internetWhenUp = lower.includes('when the internet is up') || lower.includes('when it is up')
+  return localWithoutInternet && internetWhenUp && lower.includes('internet')
+}
+
+describe('listing copy', () => {
+  it('names both modes and keeps the live platform identity', () => {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    const schema = JSON.parse(readFileSync(join(root, 'config.schema.json'), 'utf8'))
+    const readme = readFileSync(join(root, 'README.md'), 'utf8')
+    for (const text of [pkg.displayName, schema.headerDisplay, pkg.description]) {
+      assert.equal(mentionsBothModes(text), true, text)
+      assert.equal(text.includes('eWeLink Local'), false)
+      assert.equal(text.includes('Local-first'), false)
+    }
+    assert.equal(readme.startsWith(`# ${pkg.displayName}\n`), true)
+    const firstImage = readme.split('\n').find((line) => line.startsWith('!['))
+    assert.equal(firstImage, '![eWeLink Reach](assets/logo.jpg)')
+    assert.equal(pkg.name, 'homebridge-ewelink-local')
+    assert.equal(schema.pluginAlias, 'eWeLink')
+    for (const token of ['homebridge-plugin', 'supports-hap', 'eWeLink', 'Sonoff', 'LAN', 'local', 'cloud', 'internet']) {
+      assert.equal(pkg.keywords.includes(token), true, token)
+    }
+    assert.equal(pkg.keywords.includes('supports-matter'), false)
   })
 })
 

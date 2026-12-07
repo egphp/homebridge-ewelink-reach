@@ -2,7 +2,7 @@
   "pluginAlias": "eWeLink",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "Local-first eWeLink. Switches stay up when the internet drops.",
+  "headerDisplay": "eWeLink Reach. Local control continues on the local network with no internet. Internet control is used when the internet is up.",
   "schema": {
     "type": "object",
     "properties": {

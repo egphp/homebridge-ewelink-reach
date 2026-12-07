@@ -1,10 +1,10 @@
 {
   "name": "homebridge-ewelink-local",
-  "displayName": "eWeLink Local",
+  "displayName": "eWeLink Reach: local network with no internet, and the internet when it is up",
   "alias": "eWeLink",
   "type": "module",
   "version": "1.0.0",
-  "description": "Local-first eWeLink switches for Homebridge. Cloud loss never takes the bridge down.",
+  "description": "eWeLink and Sonoff switches for Homebridge. Local control continues on the local network with no internet, and internet control is used when the internet is up.",
   "main": "lib/index.js",
   "license": "MIT",
   "engines": {
@@ -13,8 +13,13 @@
   },
   "keywords": [
     "homebridge-plugin",
-    "ewelink",
-    "sonoff",
+    "supports-hap",
+    "eWeLink",
+    "Sonoff",
+    "LAN",
+    "local",
+    "cloud",
+    "internet",
     "homekit"
   ],
   "dependencies": {
