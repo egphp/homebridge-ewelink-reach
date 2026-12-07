@@ -1,0 +1,45 @@
+# CLAUDE.md — eWeLink Reach (`homebridge-ewelink-reach`)
+
+## Overview
+- **Display Name**: `eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink`
+- **npm Package**: `homebridge-ewelink-reach` (`v1.0.1` live on npm)
+- **Homebridge Platform Alias**: `eWeLink` (MUST NEVER CHANGE — preserves existing Apple Home pairings, rooms, scenes, and automations)
+- **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1426`
+- **Public GitHub Repo**: `https://github.com/egphp/homebridge-ewelink-reach`
+- **Private Mirror Repo**: `https://github.com/egphp/homebridge-ewelink-local`
+- **Subscription & Checkout**: `$4 / month` (`210 EGP`) via Paymob recurring plan `#13535` at `https://egphp.com/account/checkout.php?plan=ewelink-reach-pro`
+- **Admin Console**: `https://egphp.com/admin/account.php?tab=thabit`
+
+## Non-Negotiable Architecture & Safety Invariants
+
+1. **Zero Apple Home Breakage**:
+   - `PLATFORM_NAME` MUST remain `'eWeLink'` and accessory UUID seeds (`${deviceId}SWX` / `${deviceId}SW${index}`) MUST remain byte-for-byte identical so existing cached accessories adopt seamlessly without re-pairing.
+   - When `this.adopting === true` (`cached.size > 0`), never auto-add unpaired cloud hubs (e.g. `ZBBridge-P`) that were excluded from the existing HomeKit cache.
+   - Always back up Homebridge storage (`config.json`, `accessories/`, `persist/`) before live bridge migrations.
+
+2. **Offline-First LAN + Non-Blocking Cloud Fallback**:
+   - `boot()` loads devices immediately from local registry (`api.user.storagePath()/ewelink-reach/registry.json`, falling back to legacy `ewelink-local/registry.json` or `cachedAccessories`) and starts mDNS + LAN control BEFORE initiating CoolKit Cloud login.
+   - `cloud.start()` is never awaited as a gate for publishing accessories.
+   - Every `On` characteristic write handler MUST settle under `2500 ms` (`< 3000 ms` HAP-NodeJS slow threshold) and reject ONLY with `new api.hap.HapStatusError(api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)` (`-70402`), never a plain `Error`.
+   - `LanControl` and `CloudLink` use monotonic `nextSequence()` IDs so concurrent Apple Home scene toggles never collide in the same millisecond.
+
+3. **HAP-NodeJS Name Self-Healing**:
+   - Always sanitize device and channel names through `sanitizeHapName()` (`lib/registry.js`) matching HAP-NodeJS's exact Unicode validation regex (`/^[\p{L}\p{N}](?:[\p{L}\p{N}\p{Zs}\u2019'&!._:;()/,-]*[\p{L}\p{N}])?$/u`).
+   - `configureAccessory()` heals cached accessories with trailing whitespace or unsupported characters and calls `api.updatePlatformAccessories(...)` without altering `UUID`, `aid`, or `iid`.
+
+4. **Ed25519 v3 Asymmetric Licensing & Anti-Bypass**:
+   - Only the frozen Ed25519 **public key** (`DEFAULT_PUBLIC_KEY_PEM`) ships in `lib/license.js`; the Ed25519 private key lives exclusively on `egphp.com` (`/home/egphp/secrets/ewelink-reach-ed25519.key`, `0600`).
+   - `Platform` MUST NEVER read `publicKeyPem`, `licensePath`, `licenseApiUrl`, or `fetchImpl` from user `config.json` (programmatic tests inject via the 4th `_runtime` constructor parameter only).
+   - Every v3 signed grant binds concrete hardware `bridgeId` (`HB-<24-hex>` — wildcard `*` is forbidden), `keyHash`, `paidUntil`, and bounded `offlineUntil` lease (`14d` monthly / `30d` lifetime, auto-refreshed every 6h online).
+   - `authorizeCommand()` mints a short-lived per-process HMAC capability token verified independently inside `LanControl` and `CloudLink`.
+   - Server explicit `401/403` or `revoked: true` immediately purges cached `license.json`; genuine network/DNS/5xx errors preserve the offline lease.
+   - **Fair Cancellation Policy**: Cancelling auto-renewal or a failed renewal sets `cancelAtPeriodEnd = true` and keeps control active until `paidUntil` expires; accessories are never deleted from Apple Home.
+
+5. **Homebridge Verified Compliance**:
+   - No `preinstall`, `install`, or `postinstall` scripts in `package.json`.
+   - All disk writes stay inside `api.user.storagePath()`.
+   - Fail-fast cleanly without throwing if `config` is missing.
+   - Every `npm publish` version MUST have a matching tag & GitHub Release on `egphp/homebridge-ewelink-reach`.
+
+## Project Skill
+- Read `.claude/skills/ewelink-reach/SKILL.md` (mirrored at `.agents/skills/ewelink-reach/SKILL.md`) before modifying plugin logic, server licensing/Paymob endpoints, or releasing a new version.

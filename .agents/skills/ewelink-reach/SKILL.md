@@ -1,0 +1,66 @@
+---
+name: ewelink-reach
+description: Architecture, anti-bypass Ed25519 v3 licensing, Paymob $4/month subscription sync, Apple Home zero-breakage rules, HAP name self-healing, and npm/GitHub release runbook for homebridge-ewelink-reach. Load before modifying plugin code, egphp.com licensing/admin endpoints, or publishing updates.
+---
+
+# eWeLink Reach (`homebridge-ewelink-reach`) — Project Skill
+
+## 1. Repository & Production Topology
+
+- **Local Mac Checkout & Live Symlink**:
+  - Workspace: `/Users/michaeltawfik/dev/homebridge-ewelink-local`
+  - Global Homebridge link: `/usr/local/lib/node_modules/homebridge-ewelink-reach -> /Users/michaeltawfik/dev/homebridge-ewelink-local`
+  - Live Child Bridge: `0E:ED:EF:1C:E1:8A` (port `48383`, 16 physical devices / 20 HomeKit accessories)
+- **Git Remotes (Always Push Both + Tags)**:
+  - `origin` (Private): `https://github.com/egphp/homebridge-ewelink-local.git`
+  - `public` (Public for Homebridge Verified): `https://github.com/egphp/homebridge-ewelink-reach.git`
+- **npm Package**:
+  - `homebridge-ewelink-reach` (`package.json` `"files"` allowlists only `lib/`, `assets/`, `config.schema.json`, `README.md`, `LICENSE`)
+- **Server (`egphp.com` — `/home/egphp/public_html`)**:
+  - Ed25519 keypair: `/home/egphp/secrets/ewelink-reach-ed25519.key` (`0600`, private, server-only) & `.pub`
+  - License & store engine: `inc/account/thabit.php` (tables: `thabit_subs`, `thabit_bridges`, `thabit_logs`, `thabit_support`)
+  - Public JSON API: `account/api/ewelink-license.php` (`verify`, `stop_renewal`, `support`, `pubkey`)
+  - Pricing & Paymob Plan: `inc/pricing.php` (`ewelink-reach-pro`, `$4/mo` = `210 EGP`), `inc/paymob-plans.json` (**Plan `#13535`**)
+  - Paymob & Lifecycle Hooks: `inc/account/orders.php` (`ACCOUNT_LICENCE_FAMILIES` includes `'ewelink'`), `inc/account/handlers/provision.php`, `inc/account/paymob.php`, `account/hooks/paymob.php`, `account/order-view.php`, `account/service-view.php`
+  - Admin Console Tab: `admin/_navigation.php`, `admin/account.php?tab=thabit`, `admin/thabit-tab.php`
+
+---
+
+## 2. Critical Engineering Invariants
+
+### A. Apple Home Pairing & HAP Reliability
+1. **Identity Stability**: Never change `PLATFORM_NAME = 'eWeLink'` or UUID seeds (`${deviceId}SWX` for single/motion, `${deviceId}SW0..N` for multi-gang).
+2. **Sub-3s `onSet` Budget**: All `On` write handlers run under `SET_BUDGET_MS = 2500` and wrap every failure (LAN timeout, cloud down, cloud 400, inactive license) into `HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE)` (`-70402`).
+3. **HAP Name Sanitization**: Every device/channel name from cache, registry, or CoolKit Cloud passes through `sanitizeHapName()` (`lib/registry.js`) and `configureAccessory()` self-healing (`api.updatePlatformAccessories`) so trailing spaces (e.g. `'Reception right '`) or emojis never trigger `HAP-NodeJS WARNING`.
+4. **Pinned IPs + Self-Healing LAN**: `LanControl` remembers pinned IPs, runs mDNS PTR refresh every 5 minutes, sweeps missing port-8081 IPs on startup, and debounces `reprobeDevice(deviceId)` when a switch changes IP via DHCP.
+5. **Concurrent Scene Safety**: Both `LanControl` and `CloudLink` use monotonic `nextSequence()` IDs (never bare `Date.now()`) and `CloudLink.close()` / `Platform.shutdown()` clean up all sockets and timers.
+
+### B. Ed25519 v3 Anti-Bypass & Paymob Policy
+1. **Zero `config.json` Override Surface**: Never read `publicKeyPem`, `licensePath`, `licenseApiUrl`, or `fetchImpl` from `this.config`. Tests pass overrides strictly via `new Platform(log, config, api, _runtime)`.
+2. **Strict v3 Grant Contract**:
+   - Requires `v === 3`, concrete `bridgeId` (`HB-<24-hex>`, never `'*'`), `keyHash === keyHashOf(config.licenseKey)`, bounded `offlineUntil`, and valid 64-byte Ed25519 signature.
+   - Server enforces **Bridge Seat Limits** (`2` bridges for paid monthly `REACH-PRO`, `3` for admin `REACH-LIFE`, unlimited for `REACH-OWN`) and blocks cross-customer `bridgeId` hijacking.
+   - Server never signs a grant when `active === false`; client immediately calls `purgeLicenseEnvelope()` on `401/403` or `revoked: true`, while keeping valid offline grants untouched on network/DNS/5xx errors.
+   - Anti-clock-rollback compares `now` against `issuedAt`, persisted `highWaterMs`, and `registry.json` `mtimeMs`.
+   - `authorizeCommand()` mints a 5s HMAC capability token verified inside `LanControl.sendSwitch`/`sendAll` and `CloudLink.updateDevice`.
+3. **Cancel-at-Period-End Invariant**: Cancellation or failed renewal sets `cancel_at_period_end = 1` and keeps `active = true` until `paid_until` expires; expired licenses return `-70402` on toggle without unregistering accessories.
+
+---
+
+## 3. Verification & Release Runbook
+
+1. **Scan for Secrets**:
+   ```bash
+   grep -rnE "REACH-OWN|REACH-PRO|REACH-LIFE|BEGIN PRIVATE" lib/ test/ config.schema.json package.json README.md CLAUDE.md AGENTS.md .claude/ .agents/
+   ```
+2. **Run Full Test Suite (32+ tests)**:
+   ```bash
+   npm test
+   ```
+3. **Verify Live on Mac Homebridge (Run-Twice Idempotency)**:
+   - Restart Homebridge, confirm `Loaded 20 cached accessories`, `eWeLink Reach license verified (... Ed25519 v3 offline grant cached)`, `0` `HAP-NodeJS WARNING` lines in `~/.homebridge/homebridge.log`, and live bridge heartbeat in `egphp.com/admin/account.php?tab=thabit&view=status`.
+4. **Release to GitHub & npm**:
+   - Bump version in `package.json` and `PLUGIN_VERSION` in `lib/platform.js`.
+   - Commit and push `main` + tag `vX.Y.Z` to both `origin` and `public`.
+   - Create GitHub Release `vX.Y.Z` on `egphp/homebridge-ewelink-reach` (required by Homebridge Verified).
+   - Run `npm publish --access public` and confirm `registry.npmjs.org/homebridge-ewelink-reach` `dist-tags.latest === X.Y.Z`.
