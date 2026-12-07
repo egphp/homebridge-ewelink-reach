@@ -1,5 +1,6 @@
+import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
 import http from 'node:http'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -13,16 +14,60 @@ import { CloudLink } from '../lib/cloud.js'
 import { openSeal, seal } from '../lib/crypto.js'
 import { LanControl, switchesPayload } from '../lib/lan.js'
 import {
-  applyPaymobEvent,
+  canonicalGrant,
   controlAllowed,
-  grantLifetime,
-  grantMonth,
+  keyHashOf,
+  syncLicense,
+  verifyGrant,
 } from '../lib/license.js'
 import plugin from '../lib/index.js'
-import Platform, { loadDevices } from '../lib/platform.js'
+import Platform, { loadDevices, PLATFORM_NAME, PLUGIN_NAME } from '../lib/platform.js'
 
-describe('platform registration', () => {
-  it('registers the live platform name eWeLink', () => {
+const { publicKey: testPubKey, privateKey: testPrivKey } = generateKeyPairSync('ed25519')
+const TEST_PUB_PEM = testPubKey.export({ type: 'spki', format: 'pem' })
+
+function signTestGrant({
+  bridgeId = '*',
+  keyHash = keyHashOf('REACH-PRO-TEST-KEY'),
+  plan = 'monthly',
+  lifetime = false,
+  paidUntil = null,
+  cancelAtPeriodEnd = false,
+  issuedAt = new Date().toISOString(),
+} = {}) {
+  const grant = {
+    v: 2,
+    bridgeId,
+    keyHash,
+    plan,
+    lifetime,
+    paidUntil,
+    cancelAtPeriodEnd,
+    issuedAt,
+  }
+  const sig = cryptoSign(null, Buffer.from(canonicalGrant(grant), 'utf8'), testPrivKey).toString('base64url')
+  return { ...grant, sig }
+}
+
+function makeLifetimeGrant(extra = {}) {
+  return signTestGrant({ plan: 'lifetime', lifetime: true, paidUntil: null, ...extra })
+}
+
+function makeMonthGrant(from = new Date(), extra = {}) {
+  const paidUntil = new Date(from.getTime() + 30 * 86400 * 1000).toISOString()
+  return signTestGrant({
+    plan: 'monthly',
+    lifetime: false,
+    paidUntil,
+    issuedAt: from.toISOString(),
+    ...extra,
+  })
+}
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+
+describe('platform registration & Homebridge Verified metadata', () => {
+  it('registers homebridge-ewelink-reach under the live platform alias eWeLink', () => {
     const calls = []
     plugin({
       registerPlatform(...args) {
@@ -30,40 +75,46 @@ describe('platform registration', () => {
       },
     })
     assert.equal(calls.length, 1)
-    assert.equal(calls[0][0], 'homebridge-ewelink-local')
+    assert.equal(calls[0][0], 'homebridge-ewelink-reach')
+    assert.equal(calls[0][0], PLUGIN_NAME)
     assert.equal(calls[0][1], 'eWeLink')
+    assert.equal(calls[0][1], PLATFORM_NAME)
     assert.equal(calls[0][2], Platform)
   })
-})
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-
-function mentionsBothModes(text) {
-  const lower = text.toLowerCase()
-  const localWithoutInternet = lower.includes('no internet') && (lower.includes('local network') || lower.includes('local control'))
-  const internetWhenUp = lower.includes('when the internet is up') || lower.includes('when it is up')
-  return localWithoutInternet && internetWhenUp && lower.includes('internet')
-}
-
-describe('listing copy', () => {
-  it('names both modes and keeps the live platform identity', () => {
+  it('meets Homebridge Verified package.json, schema, logo, and SEO requirements', () => {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
     const schema = JSON.parse(readFileSync(join(root, 'config.schema.json'), 'utf8'))
     const readme = readFileSync(join(root, 'README.md'), 'utf8')
-    for (const text of [pkg.displayName, schema.headerDisplay, pkg.description]) {
-      assert.equal(mentionsBothModes(text), true, text)
-      assert.equal(text.includes('eWeLink Local'), false)
-      assert.equal(text.includes('Local-first'), false)
-    }
-    assert.equal(readme.startsWith(`# ${pkg.displayName}\n`), true)
-    const firstImage = readme.split('\n').find((line) => line.startsWith('!['))
-    assert.equal(firstImage, '![eWeLink Reach](assets/logo.jpg)')
-    assert.equal(pkg.name, 'homebridge-ewelink-local')
+
+    assert.equal(pkg.name, 'homebridge-ewelink-reach')
     assert.equal(schema.pluginAlias, 'eWeLink')
-    for (const token of ['homebridge-plugin', 'supports-hap', 'eWeLink', 'Sonoff', 'LAN', 'local', 'cloud', 'internet']) {
-      assert.equal(pkg.keywords.includes(token), true, token)
+    assert.equal(schema.pluginType, 'platform')
+    assert.equal(Boolean(pkg.homepage && pkg.repository?.url && pkg.bugs?.url), true)
+    assert.equal(Boolean(pkg.peerDependencies?.homebridge), true)
+    assert.equal(pkg.scripts?.preinstall, undefined)
+    assert.equal(pkg.scripts?.install, undefined)
+    assert.equal(pkg.scripts?.postinstall, undefined)
+
+    for (const token of ['homebridge-plugin', 'supports-hap', 'ewelink', 'sonoff', 'lan-mode', 'offline', 'cloud-fallback', 'homekit']) {
+      assert.equal(pkg.keywords.includes(token), true, `missing keyword ${token}`)
     }
     assert.equal(pkg.keywords.includes('supports-matter'), false)
+    assert.equal(existsSync(join(root, 'assets/logo.png')), true)
+    assert.equal(existsSync(join(root, 'LICENSE')), true)
+    assert.equal(readme.includes('assets/logo.png'), true)
+    assert.equal(Boolean(schema.schema?.properties?.licenseKey), true)
+    assert.equal(pkg.displayName.includes('eWeLink Local'), false)
+  })
+
+  it('fails fast gracefully when Homebridge passes missing config', () => {
+    const warnings = []
+    const api = { on() {} }
+    const log = Object.assign(() => {}, { warn: (m) => warnings.push(m) })
+    const p = new Platform(log, null, api)
+    assert.equal(p.devices.length, 0)
+    assert.equal(warnings.length, 1)
+    assert.equal(/^[A-Za-z0-9:_-]+$/.test(p.bridgeId()), true)
   })
 })
 
@@ -102,9 +153,9 @@ describe('switches payload', () => {
   })
 })
 
-describe('registry', () => {
+describe('registry & storagePath compliance', () => {
   it('boots from the local file when the cloud is not asked', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ewelink-local-'))
+    const dir = mkdtempSync(join(tmpdir(), 'ewelink-reach-'))
     const path = join(dir, 'registry.json')
     const devices = loadDevices({
       registryPath: path,
@@ -176,10 +227,10 @@ describe('LAN control', () => {
     assert.equal(calls, 2)
   })
 
-  it('applies a TXT advertisement without a cloud round-trip', () => {
+  it('applies a TXT advertisement and updates pinned IP without a cloud round-trip', () => {
     const seen = []
     const control = new LanControl({ onUpdate: (id, params) => seen.push([id, params]) })
-    control.remember({ deviceId: 'abc', name: 'Door', uiid: 1, ip: null, lanKey: 'device-key', channels: 1, outlets: [] })
+    control.remember({ deviceId: 'abc', name: 'Door', uiid: 1, ip: '192.168.0.10', lanKey: 'device-key', channels: 1, outlets: [] })
     const sealed = seal('device-key', { switch: 'on' })
     control.consume({
       address: '192.168.0.29',
@@ -258,13 +309,19 @@ describe('http device', () => {
   })
 })
 
-function commandHarness(license, now = new Date()) {
+function commandHarness(license, now = new Date(), extraConfig = {}) {
   const sends = []
   const platform = new Platform(() => {}, null, null)
   platform.api = { hap: { HapStatusError, HAPStatus } }
   platform.license = license
+  platform.highWaterMs = 0
   platform.now = () => now
-  platform.config = { licensePath: '/missing-thabit-license.json' }
+  platform.config = {
+    licensePath: '/missing-reach-license.json',
+    publicKeyPem: TEST_PUB_PEM,
+    autoDiscoverIps: false,
+    ...extraConfig,
+  }
   platform.lan = {
     sendSwitch: async () => {
       sends.push('lan')
@@ -274,6 +331,7 @@ function commandHarness(license, now = new Date()) {
       sends.push('all')
       return true
     },
+    reprobeDevice: () => {},
   }
   platform.cloud = {
     up: true,
@@ -313,7 +371,9 @@ async function onSetHandle({ lan, cloudUp, cloudUpdate, license }) {
   }
   let launch
   const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+  const dir = mkdtempSync(join(tmpdir(), 'reach-onset-'))
   const api = {
+    user: { storagePath: () => dir },
     hap: {
       uuid: { generate },
       Categories: { SWITCH: 8, SENSOR: 10 },
@@ -335,7 +395,6 @@ async function onSetHandle({ lan, cloudUp, cloudUpdate, license }) {
       if (event === 'didFinishLaunching') launch = fn
     },
   }
-  const dir = mkdtempSync(join(tmpdir(), 'thabit-onset-'))
   const registryPath = join(dir, 'registry.json')
   writeFileSync(registryPath, JSON.stringify({
     devices: [{
@@ -353,6 +412,8 @@ async function onSetHandle({ lan, cloudUp, cloudUpdate, license }) {
   const platform = new Platform(log, {
     registryPath,
     licensePath: join(dir, 'missing-license.json'),
+    publicKeyPem: TEST_PUB_PEM,
+    autoDiscoverIps: false,
     monitor: false,
   }, api)
   platform.configureAccessory(cached)
@@ -387,7 +448,7 @@ describe('On set handler', () => {
         lan: () => new Promise(() => {}),
         cloudUp: false,
         cloudUpdate: async () => { throw new Error('cloud down') },
-        license: grantLifetime({}),
+        license: makeLifetimeGrant(),
       })
       const started = Date.now()
       await assert.rejects(() => handle.run(true), assertCommunicationFailure)
@@ -402,7 +463,7 @@ describe('On set handler', () => {
       lan: async () => true,
       cloudUp: false,
       cloudUpdate: async () => { throw new Error('unused') },
-      license: grantLifetime({}),
+      license: makeLifetimeGrant(),
     })
     await handle.run(true)
     assert.equal(handle.sends[0][0], 'lan')
@@ -414,7 +475,7 @@ describe('On set handler', () => {
       lan: async () => { throw new Error('lan miss') },
       cloudUp: true,
       cloudUpdate: async () => true,
-      license: grantLifetime({}),
+      license: makeLifetimeGrant(),
     })
     await handle.run(false)
     assert.equal(handle.sends.some((entry) => entry[0] === 'lan'), true)
@@ -427,7 +488,7 @@ describe('On set handler', () => {
         lan: async () => { throw new Error('lan miss') },
         cloudUp: true,
         cloudUpdate: async () => { throw new Error(message) },
-        license: grantLifetime({}),
+        license: makeLifetimeGrant(),
       })
       const started = Date.now()
       await assert.rejects(() => handle.run(true), (error) => {
@@ -453,68 +514,107 @@ describe('On set handler', () => {
   })
 })
 
-describe('subscription gate', () => {
-  it('does not send without a license, after expiry, or after a hand edit', async () => {
+describe('Ed25519 asymmetric subscription & anti-tamper gate', () => {
+  it('blocks missing, expired, tampered, wrong-bridge, and clock-rolled-back grants', async () => {
     const missing = commandHarness(null)
-    await assert.rejects(() => missing.platform.command(door, 'single', true))
+    await assert.rejects(() => missing.platform.command(door, 'single', true), assertCommunicationFailure)
     assert.deepEqual(missing.sends, [])
 
-    const expired = grantMonth({}, new Date('2020-01-01T00:00:00Z'))
+    const expired = makeMonthGrant(new Date('2020-01-01T00:00:00Z'))
     const expiredRun = commandHarness(expired, new Date('2026-06-01T00:00:00Z'))
-    await assert.rejects(() => expiredRun.platform.command(door, 'single', true))
+    await assert.rejects(() => expiredRun.platform.command(door, 'single', true), assertCommunicationFailure)
     assert.deepEqual(expiredRun.sends, [])
 
-    const editedDate = grantMonth({}, new Date())
+    const editedDate = makeMonthGrant(new Date())
     editedDate.paidUntil = new Date(Date.now() + 86400000 * 400).toISOString()
+    assert.equal(verifyGrant(editedDate, { publicKeyPem: TEST_PUB_PEM }), false)
     const editedDateRun = commandHarness(editedDate)
-    await assert.rejects(() => editedDateRun.platform.command(door, 'single', true))
+    await assert.rejects(() => editedDateRun.platform.command(door, 'single', true), assertCommunicationFailure)
     assert.deepEqual(editedDateRun.sends, [])
 
-    const editedLife = grantMonth({}, new Date('2020-01-01T00:00:00Z'))
+    const editedLife = makeMonthGrant(new Date('2020-01-01T00:00:00Z'))
     editedLife.lifetime = true
+    assert.equal(controlAllowed(editedLife, new Date(), { publicKeyPem: TEST_PUB_PEM }), false)
     const editedLifeRun = commandHarness(editedLife, new Date('2026-06-01T00:00:00Z'))
-    await assert.rejects(() => editedLifeRun.platform.command(door, 'single', true))
+    await assert.rejects(() => editedLifeRun.platform.command(door, 'single', true), assertCommunicationFailure)
     assert.deepEqual(editedLifeRun.sends, [])
-    assert.equal(controlAllowed(editedLife, new Date()), false)
+
+    // Wrong bridgeId binding rejected
+    const boundGrant = makeLifetimeGrant({ bridgeId: 'AA:BB:CC:DD:EE:FF' })
+    assert.equal(verifyGrant(boundGrant, { publicKeyPem: TEST_PUB_PEM, expectedBridgeId: '11:22:33:44:55:66' }), false)
+    assert.equal(verifyGrant(boundGrant, { publicKeyPem: TEST_PUB_PEM, expectedBridgeId: 'AA:BB:CC:DD:EE:FF' }), true)
+
+    // Clock rollback attack blocked by highWaterMs
+    const rolling = makeMonthGrant(new Date('2026-01-01T00:00:00Z'))
+    const highWaterMs = Date.parse('2026-03-01T00:00:00Z')
+    assert.equal(
+      controlAllowed(rolling, new Date('2026-01-10T00:00:00Z'), { publicKeyPem: TEST_PUB_PEM, highWaterMs }),
+      false,
+    )
   })
 
-  it('still sends until paidUntil after cancel or a failed renewal, then stops', async () => {
-    const paid = grantMonth({}, new Date('2020-01-15T00:00:00Z'))
-    const canceled = applyPaymobEvent(paid, { trigger_type: 'canceled' })
-    const during = commandHarness(canceled, new Date('2020-02-01T00:00:00Z'))
+  it('keeps paid month active until paidUntil after cancel, then stops', async () => {
+    const canceled = makeMonthGrant(new Date('2026-01-15T00:00:00Z'), { cancelAtPeriodEnd: true })
+    const during = commandHarness(canceled, new Date('2026-02-01T00:00:00Z'))
     assert.equal(await during.platform.command(door, 'single', true), undefined)
     assert.deepEqual(during.sends, ['lan'])
 
-    const after = commandHarness(canceled, new Date('2020-03-01T00:00:00Z'))
-    await assert.rejects(() => after.platform.command(door, 'single', false))
+    const after = commandHarness(canceled, new Date('2026-03-01T00:00:00Z'))
+    await assert.rejects(() => after.platform.command(door, 'single', false), assertCommunicationFailure)
     assert.deepEqual(after.sends, [])
+  })
 
-    const current = grantMonth({}, new Date())
-    const failed = applyPaymobEvent(current, { trigger_type: 'Failed Transaction' })
-    const failedRun = commandHarness(failed)
-    await failedRun.platform.command(door, 'single', true)
-    assert.deepEqual(failedRun.sends, ['lan'])
+  it('verifies synced Ed25519 grant from server and rejects forged server response', async () => {
+    const key = 'REACH-PRO-1234-5678-ABCD-EF01'
+    const validGrant = makeLifetimeGrant({ bridgeId: '0E:ED:EF:1C:E1:8A', keyHash: keyHashOf(key) })
+
+    const ok = await syncLicense({
+      licenseKey: key,
+      bridgeId: '0E:ED:EF:1C:E1:8A',
+      publicKeyPem: TEST_PUB_PEM,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, active: true, status: 'lifetime', grant: validGrant }),
+      }),
+    })
+    assert.equal(ok.ok, true)
+    assert.equal(ok.active, true)
+
+    const forged = { ...validGrant, paidUntil: '2099-01-01T00:00:00Z' }
+    const bad = await syncLicense({
+      licenseKey: key,
+      bridgeId: '0E:ED:EF:1C:E1:8A',
+      publicKeyPem: TEST_PUB_PEM,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, active: true, status: 'lifetime', grant: forged }),
+      }),
+    })
+    assert.equal(bad.ok, false)
+    assert.equal(bad.reason, 'invalid_signature')
   })
 
   it('fails only that switch when the local network and the internet are both down', async () => {
-    const run = commandHarness(grantLifetime({}))
+    const run = commandHarness(makeLifetimeGrant())
     run.platform.cloud.up = false
     run.platform.lan.sendSwitch = async () => {
       throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })
     }
     await assert.rejects(
       () => run.platform.command(door, 'single', true),
-      (error) => error instanceof HapStatusError && error.hapStatus === HAPStatus.SERVICE_COMMUNICATION_FAILURE,
+      assertCommunicationFailure,
     )
     assert.deepEqual(run.sends, [])
   })
 
-  it('sends after a real lifetime grant and a real month grant', async () => {
-    const life = commandHarness(grantLifetime({}))
+  it('sends after a signed lifetime grant and a signed monthly grant', async () => {
+    const life = commandHarness(makeLifetimeGrant())
     await life.platform.command(door, 'single', true)
     assert.deepEqual(life.sends, ['lan'])
 
-    const month = commandHarness(grantMonth({}, new Date()))
+    const month = commandHarness(makeMonthGrant(new Date()))
     await month.platform.command(door, 'single', false)
     assert.deepEqual(month.sends, ['lan'])
   })
@@ -547,7 +647,9 @@ describe('cached home identity', () => {
     }
     let launch
     const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const dir = mkdtempSync(join(tmpdir(), 'reach-identity-'))
     const api = {
+      user: { storagePath: () => dir },
       hap: {
         uuid: { generate },
         Categories: { SWITCH: 8, SENSOR: 10 },
@@ -567,7 +669,6 @@ describe('cached home identity', () => {
         if (event === 'didFinishLaunching') launch = fn
       },
     }
-    const dir = mkdtempSync(join(tmpdir(), 'thabit-identity-'))
     const registryPath = join(dir, 'registry.json')
     writeFileSync(registryPath, JSON.stringify({
       devices: [{
@@ -616,7 +717,9 @@ describe('cached home identity', () => {
     }
     let launch
     const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const dir = mkdtempSync(join(tmpdir(), 'reach-extra-'))
     const api = {
+      user: { storagePath: () => dir },
       hap: {
         uuid: { generate },
         Categories: { SWITCH: 8, SENSOR: 10 },
@@ -636,7 +739,6 @@ describe('cached home identity', () => {
         if (event === 'didFinishLaunching') launch = fn
       },
     }
-    const dir = mkdtempSync(join(tmpdir(), 'thabit-extra-'))
     const registryPath = join(dir, 'registry.json')
     writeFileSync(registryPath, JSON.stringify({
       devices: [

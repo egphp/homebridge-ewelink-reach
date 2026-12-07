@@ -2,19 +2,87 @@
   "pluginAlias": "eWeLink",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "eWeLink Reach. Local control continues on the local network with no internet. Internet control is used when the internet is up.",
+  "headerDisplay": "**eWeLink Reach** keeps your eWeLink & Sonoff switches working **100% locally on LAN even when the internet is down**, with automatic Cloud fallback when online. Drop-in compatible with existing Apple Home rooms & automations. [Subscribe ($4/month via Paymob)](https://egphp.com/account/checkout.php?plan=ewelink-reach-pro)",
+  "footerDisplay": "Need help or manage your subscription? Visit [egphp.com/account](https://egphp.com/account/services.php). Cancellations always stay active until the end of your paid month.",
   "schema": {
     "type": "object",
     "properties": {
-      "username": { "title": "eWeLink account", "type": "string" },
-      "password": { "title": "Password", "type": "string" },
-      "countryCode": { "title": "Country code", "type": "string", "default": "+20" },
-      "httpHost": { "title": "API host", "type": "string", "default": "eu-apia.coolkit.cc" },
+      "name": {
+        "title": "Platform Name",
+        "type": "string",
+        "default": "eWeLink",
+        "required": true
+      },
+      "licenseKey": {
+        "title": "eWeLink Reach License Key",
+        "type": "string",
+        "placeholder": "REACH-PRO-XXXX-XXXX-XXXX-XXXX",
+        "description": "Your license key from egphp.com ($4/month). Verified once online and cached as an offline Ed25519 grant so LAN control works with zero internet."
+      },
+      "username": {
+        "title": "eWeLink Account (Email or Phone)",
+        "type": "string",
+        "description": "Used for initial device/LAN-key sync and automatic Cloud fallback when online."
+      },
+      "password": {
+        "title": "eWeLink Password",
+        "type": "string",
+        "format": "password"
+      },
+      "countryCode": {
+        "title": "Country Code",
+        "type": "string",
+        "default": "+20",
+        "placeholder": "+20"
+      },
+      "httpHost": {
+        "title": "eWeLink Regional API Host",
+        "type": "string",
+        "default": "eu-apia.coolkit.cc",
+        "oneOf": [
+          { "title": "Europe / Middle East / Africa (eu-apia.coolkit.cc)", "enum": ["eu-apia.coolkit.cc"] },
+          { "title": "Americas (us-apia.coolkit.cc)", "enum": ["us-apia.coolkit.cc"] },
+          { "title": "Asia-Pacific (as-apia.coolkit.cc)", "enum": ["as-apia.coolkit.cc"] },
+          { "title": "China (cn-apia.coolkit.cn)", "enum": ["cn-apia.coolkit.cn"] }
+        ]
+      },
       "ipMap": {
-        "title": "Fixed IPs",
+        "title": "Pinned Local Switch IPs (Optional)",
         "type": "object",
+        "description": "Map eWeLink Device IDs to fixed LAN IP addresses. Automatically updated if a switch IP changes via DHCP.",
         "additionalProperties": { "type": "string" }
+      },
+      "autoDiscoverIps": {
+        "title": "Auto-Discover & Heal Missing/Changed Switch IPs",
+        "type": "boolean",
+        "default": true,
+        "description": "Automatically sweeps local subnet port 8081 and refreshes mDNS if a switch IP is missing or changes."
+      },
+      "lanTimeoutMs": {
+        "title": "LAN Command Timeout (ms)",
+        "type": "integer",
+        "default": 2000,
+        "minimum": 500,
+        "maximum": 2500,
+        "description": "Maximum wait for local LAN reply before falling back to Cloud (capped under HomeKit's 3s warning threshold)."
       }
     }
-  }
+  },
+  "layout": [
+    "name",
+    "licenseKey",
+    {
+      "type": "fieldset",
+      "title": "eWeLink Cloud Account (Optional after first sync)",
+      "expandable": false,
+      "items": ["username", "password", "countryCode", "httpHost"]
+    },
+    {
+      "type": "fieldset",
+      "title": "Local Network (LAN) & Pinned IPs",
+      "expandable": true,
+      "expanded": false,
+      "items": ["autoDiscoverIps", "lanTimeoutMs", "ipMap"]
+    }
+  ]
 }

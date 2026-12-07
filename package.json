@@ -1,26 +1,56 @@
 {
-  "name": "homebridge-ewelink-local",
-  "displayName": "eWeLink Reach: local network with no internet, and the internet when it is up",
+  "name": "homebridge-ewelink-reach",
+  "displayName": "eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink",
   "alias": "eWeLink",
   "type": "module",
   "version": "1.0.0",
-  "description": "eWeLink and Sonoff switches for Homebridge. Local control continues on the local network with no internet, and internet control is used when the internet is up.",
-  "main": "lib/index.js",
+  "description": "Zero-outage Homebridge plugin for eWeLink & Sonoff switches. Instant offline LAN control when internet drops, automatic cloud fallback when online, pinned static IPs with auto-discovery, and seamless drop-in Apple Home migration.",
+  "author": "EGPHP <m@egphp.com> (https://egphp.com)",
   "license": "MIT",
+  "main": "lib/index.js",
+  "files": [
+    "lib/",
+    "assets/",
+    "config.schema.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "homepage": "https://github.com/egphp/homebridge-ewelink-reach#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/egphp/homebridge-ewelink-reach.git"
+  },
+  "bugs": {
+    "url": "https://github.com/egphp/homebridge-ewelink-reach/issues"
+  },
+  "funding": {
+    "type": "individual",
+    "url": "https://egphp.com/account/checkout.php?plan=ewelink-reach-pro"
+  },
   "engines": {
-    "node": "^22.12.0 || ^24.0.0 || ^26.0.0",
+    "node": "^20.18.0 || ^22.10.0 || ^24.0.0 || ^26.0.0",
+    "homebridge": "^1.8.0 || ^2.0.0"
+  },
+  "peerDependencies": {
     "homebridge": "^1.8.0 || ^2.0.0"
   },
   "keywords": [
     "homebridge-plugin",
     "supports-hap",
-    "eWeLink",
-    "Sonoff",
-    "LAN",
-    "local",
-    "cloud",
-    "internet",
-    "homekit"
+    "ewelink",
+    "sonoff",
+    "homekit",
+    "apple-home",
+    "lan-mode",
+    "offline",
+    "local-control",
+    "cloud-fallback",
+    "zero-outage",
+    "smart-home",
+    "switch",
+    "mdns",
+    "iot",
+    "ewelink-reach"
   ],
   "dependencies": {
     "multicast-dns": "^7.2.5"
