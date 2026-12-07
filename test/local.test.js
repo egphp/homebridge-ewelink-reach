@@ -210,6 +210,9 @@ describe('cloud loss', () => {
     const up = await cloud.start()
     assert.equal(up, false)
     assert.equal(cloud.up, false)
+    cloud.markDown('cloud socket closed')
+    cloud.markDown('cloud socket closed')
+    assert.equal(cloud.up, false)
     await cloud.stop()
   })
 })
@@ -321,6 +324,19 @@ describe('subscription gate', () => {
     const failedRun = commandHarness(failed)
     await failedRun.platform.command(door, 'single', true)
     assert.deepEqual(failedRun.sends, ['lan'])
+  })
+
+  it('fails only that switch when the local network and the internet are both down', async () => {
+    const run = commandHarness(grantLifetime({}))
+    run.platform.cloud.up = false
+    run.platform.lan.sendSwitch = async () => {
+      throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })
+    }
+    await assert.rejects(
+      () => run.platform.command(door, 'single', true),
+      /not reachable on the local network and the internet is down/,
+    )
+    assert.deepEqual(run.sends, [])
   })
 
   it('sends after a real lifetime grant and a real month grant', async () => {

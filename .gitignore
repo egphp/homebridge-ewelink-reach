@@ -1,3 +1,4 @@
 node_modules/
 registry.json
 *.log
+bin/
