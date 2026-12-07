@@ -1,7 +1,7 @@
 {
   "name": "homebridge-ewelink-local",
   "displayName": "eWeLink Local",
-  "alias": "eWeLinkLocal",
+  "alias": "eWeLink",
   "type": "module",
   "version": "1.0.0",
   "description": "Local-first eWeLink switches for Homebridge. Cloud loss never takes the bridge down.",

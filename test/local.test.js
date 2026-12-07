@@ -14,7 +14,23 @@ import {
   grantLifetime,
   grantMonth,
 } from '../lib/license.js'
+import plugin from '../lib/index.js'
 import Platform, { loadDevices } from '../lib/platform.js'
+
+describe('platform registration', () => {
+  it('registers the live platform name eWeLink', () => {
+    const calls = []
+    plugin({
+      registerPlatform(...args) {
+        calls.push(args)
+      },
+    })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0][0], 'homebridge-ewelink-local')
+    assert.equal(calls[0][1], 'eWeLink')
+    assert.equal(calls[0][2], Platform)
+  })
+})
 
 describe('seal', () => {
   it('round-trips a switch body', () => {

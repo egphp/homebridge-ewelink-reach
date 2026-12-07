@@ -1,5 +1,5 @@
 {
-  "pluginAlias": "eWeLinkLocal",
+  "pluginAlias": "eWeLink",
   "pluginType": "platform",
   "singular": true,
   "headerDisplay": "Local-first eWeLink. Switches stay up when the internet drops.",
