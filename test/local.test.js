@@ -421,6 +421,26 @@ describe('On set handler', () => {
     assert.equal(handle.sends.some((entry) => entry[0] === 'cloud'), true)
   })
 
+  it('rejects a cloud update error with a handled status after the LAN misses', async () => {
+    for (const message of ['cloud down', 'cloud 400']) {
+      const handle = await onSetHandle({
+        lan: async () => { throw new Error('lan miss') },
+        cloudUp: true,
+        cloudUpdate: async () => { throw new Error(message) },
+        license: grantLifetime({}),
+      })
+      const started = Date.now()
+      await assert.rejects(() => handle.run(true), (error) => {
+        assert.equal(error instanceof HapStatusError, true)
+        assert.equal(error.hapStatus, -70402)
+        assert.equal(error.message === message, false)
+        return true
+      })
+      assert.equal(Date.now() - started < 3000, true)
+      assert.equal(handle.sends.some((entry) => entry[0] === 'cloud'), true)
+    }
+  })
+
   it('rejects an inactive subscription with a handled status and sends nothing', async () => {
     const handle = await onSetHandle({
       lan: async () => true,
