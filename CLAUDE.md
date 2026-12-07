@@ -2,7 +2,7 @@
 
 ## Overview
 - **Display Name**: `eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink`
-- **npm Package**: `homebridge-ewelink-reach` (`v1.0.1` live on npm)
+- **npm Package**: `homebridge-ewelink-reach` (`v1.0.2`)
 - **Homebridge Platform Alias**: `eWeLink` (MUST NEVER CHANGE — preserves existing Apple Home pairings, rooms, scenes, and automations)
 - **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1426`
 - **Public GitHub Repo**: `https://github.com/egphp/homebridge-ewelink-reach`
@@ -20,8 +20,12 @@
 2. **Offline-First LAN + Non-Blocking Cloud Fallback**:
    - `boot()` loads devices immediately from local registry (`api.user.storagePath()/ewelink-reach/registry.json`, falling back to legacy `ewelink-local/registry.json` or `cachedAccessories`) and starts mDNS + LAN control BEFORE initiating CoolKit Cloud login.
    - `cloud.start()` is never awaited as a gate for publishing accessories.
-   - Every `On` characteristic write handler MUST settle under `2500 ms` (`< 3000 ms` HAP-NodeJS slow threshold) and reject ONLY with `new api.hap.HapStatusError(api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)` (`-70402`), never a plain `Error`.
-   - `LanControl` and `CloudLink` use monotonic `nextSequence()` IDs so concurrent Apple Home scene toggles never collide in the same millisecond.
+   - Every `On` characteristic write handler MUST settle under `2500 ms` (`< 3000 ms` HAP-NodeJS slow threshold, splitting `<= 1200 ms` for LAN when Cloud is up so Cloud fallback always gets `>= 1300 ms`) and reject ONLY with `new api.hap.HapStatusError(api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)` (`-70402`), never a plain `Error`.
+   - `LanControl` and `CloudLink` MUST use **strictly 13-digit** monotonic millisecond `nextSequence()` strings (`String(this.lastSeq)`): BL602 / `MINIR4` (`uiid=138`) embedded HTTP handlers crash with `HTTP 500` on `>13`-digit sequences.
+   - `LanControl.consume(packet, rinfo)` MUST read `rinfo.address` and `SRV -> A` record targets (`multicast-dns` never sets `packet.address`) so local switch IPs are captured and self-healed live from mDNS.
+   - `setChar()` MUST call `characteristic.updateValue(value)` whenever `characteristic.statusCode` is non-zero (even if `characteristic.value === value`), and `bindSwitch()` MUST register `onGet` returning boolean state so transient write errors never leave sticky `-70402` ("No Response") on Apple Home reads.
+   - `alwaysOnDevices` (e.g. `["Bathroom", "kitchen"]`) keeps critical switches permanently `ON`, snapping HomeKit back to `ON` on `onSet(false)` and auto-restoring `ON` if an external/power event reports `off`.
+   - On macOS hosts with VPN/`utun` interfaces, `bridge.bind` MUST be `["en1", "0.0.0.0"]` so Homebridge never advertises unreachable `utun`/`anpi` IPv6 `AAAA` records to Apple Home.
 
 3. **HAP-NodeJS Name Self-Healing**:
    - Always sanitize device and channel names through `sanitizeHapName()` (`lib/registry.js`) matching HAP-NodeJS's exact Unicode validation regex (`/^[\p{L}\p{N}](?:[\p{L}\p{N}\p{Zs}\u2019'&!._:;()/,-]*[\p{L}\p{N}])?$/u`).

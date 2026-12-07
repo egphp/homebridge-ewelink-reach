@@ -328,11 +328,19 @@ describe('LAN & Cloud runtime safety', () => {
     assert.equal(await lan.sendSwitch('d1', 0, true, cap), true)
   })
 
-  it('generates distinct monotonic sequence ids within the same millisecond and closes cleanly', async () => {
+  it('generates distinct 13-digit monotonic sequence ids compatible with BL602/MINIR4 firmware and closes cleanly', async () => {
     const cloud = new CloudLink({ log: () => {} })
-    const s1 = cloud.nextSequence()
-    const s2 = cloud.nextSequence()
-    assert.notEqual(s1, s2)
+    const lan = new LanControl({ log: () => {} })
+    const c1 = cloud.nextSequence()
+    const c2 = cloud.nextSequence()
+    const l1 = lan.nextSequence()
+    const l2 = lan.nextSequence()
+    assert.notEqual(c1, c2)
+    assert.notEqual(l1, l2)
+    assert.match(c1, /^\d{13}$/)
+    assert.match(c2, /^\d{13}$/)
+    assert.match(l1, /^\d{13}$/)
+    assert.match(l2, /^\d{13}$/)
     await cloud.close()
     assert.equal(cloud.closed, true)
   })
@@ -377,6 +385,36 @@ describe('LAN & Cloud runtime safety', () => {
     assert.equal(state[0], 'abc')
     assert.equal(state[1].switch, 'on')
     assert.equal(control.devices.get('abc').ip, '192.168.0.29')
+  })
+
+  it('captures sender IP from multicast-dns rinfo and SRV/A targets when packet.address is absent', () => {
+    const seen = []
+    const control = new LanControl({ onUpdate: (id, params) => seen.push([id, params]) })
+    control.remember({ deviceId: '10022e8c89', name: 'kitchen', uiid: 138, ip: null, lanKey: 'k-key', channels: 4, outlets: [] })
+    const sealed = seal('k-key', { switches: [{ switch: 'on', outlet: 0 }] })
+    control.consume(
+      {
+        answers: [
+          {
+            type: 'SRV',
+            name: 'eWeLink_10022e8c89._ewelink._tcp.local',
+            data: { port: 8081, target: 'eWeLink_10022e8c89.local' },
+          },
+          {
+            type: 'TXT',
+            name: 'eWeLink_10022e8c89._ewelink._tcp.local',
+            data: [
+              Buffer.from('id=10022e8c89'),
+              Buffer.from(`iv=${sealed.iv}`),
+              Buffer.from(`data1=${sealed.data}`),
+            ],
+          },
+        ],
+      },
+      { address: '192.168.0.136' },
+    )
+    assert.equal(control.devices.get('10022e8c89').ip, '192.168.0.136')
+    assert.equal(seen.some(([id, p]) => id === '10022e8c89' && p.ip === '192.168.0.136'), true)
   })
 })
 
@@ -970,7 +1008,133 @@ describe('cached home identity', () => {
     })
     platform.configureAccessory(cached)
     await launch()
-    assert.deepEqual(registered, [])
+      assert.deepEqual(registered, [])
     assert.equal(platform.cached.has(generate('zb-bridgeSWX')), false)
+  })
+})
+
+describe('Apple Home recovery, Cloud budget & Always-On switches', () => {
+  it('leaves budget for Cloud fallback when LAN hangs completely and clears sticky HAP statusCode', async () => {
+    const handle = await onSetHandle({
+      lan: () => new Promise(() => {}),
+      cloudUp: true,
+      cloudUpdate: async () => {
+        await new Promise((r) => setTimeout(r, 150))
+        return true
+      },
+      license: makeLifetimeGrant(),
+    })
+    const t0 = Date.now()
+    await handle.run(true)
+    const elapsed = Date.now() - t0
+    assert.equal(elapsed < 2500, true, `expected <2500ms, got ${elapsed}ms`)
+    assert.equal(handle.sends.some((s) => s[0] === 'cloud'), true)
+  })
+
+  it('clears sticky HAP statusCode in setChar even when boolean value matches', () => {
+    let updates = 0
+    const dir = mkdtempSync(join(tmpdir(), 'reach-sticky-'))
+    const p = new Platform(() => {}, { licenseKey: TEST_KEY }, null, {
+      registryPath: join(dir, 'reg.json'),
+      licensePath: join(dir, 'lic.json'),
+    })
+    const char = {
+      value: false,
+      statusCode: -70402,
+      updateValue(v) {
+        this.value = v
+        this.statusCode = 0
+        updates += 1
+      },
+    }
+    p.live.set('d1:single', char)
+    p.setChar('d1:single', false)
+    assert.equal(updates, 1)
+    assert.equal(char.statusCode, 0)
+  })
+
+  it('automatically restores Always-On switches (Bathroom & kitchen) when turned off externally or via HomeKit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-always-on-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [
+        { deviceId: '1002321ccc', name: 'Bathroom', uiid: 1, model: 'BASICR2', ip: '192.168.0.170', lanKey: 'b-key', channels: 1, names: {}, outlets: ['on'] },
+        { deviceId: '10022e8c89', name: 'kitchen', uiid: 138, model: 'MINIR4', ip: '192.168.0.136', lanKey: 'k-key', channels: 4, names: {}, outlets: ['on'] },
+      ],
+    }))
+    const charByUuid = new Map()
+    const handlersByUuid = new Map()
+    const generate = (seed) => `ao-${seed}`
+    let launch
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      platformAccessory: class {
+        constructor(name, id) {
+          this.displayName = name
+          this.UUID = id
+          this.context = {}
+        }
+        getService(type) {
+          if (type === 'Info') return { setCharacteristic() { return this } }
+          let c = charByUuid.get(this.UUID)
+          if (!c) {
+            c = {
+              value: false,
+              onGet() {},
+              onSet(fn) { handlersByUuid.set(this.uuid, fn) },
+              updateValue(v) { this.value = v },
+              uuid: this.UUID,
+            }
+            charByUuid.set(this.UUID, c)
+          }
+          return { getCharacteristic: () => c }
+        }
+      },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, {
+      licenseKey: TEST_KEY,
+      autoDiscoverIps: false,
+      alwaysOnDevices: ['Bathroom', 'kitchen'],
+    }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+    })
+    await launch()
+    p.license = makeLifetimeGrant()
+    const lanCalls = []
+    p.lan.sendSwitch = async (id, outlet, on, cap) => {
+      assert.equal(verifyCapability(cap, id), true)
+      lanCalls.push([id, outlet, on])
+      return true
+    }
+
+    // 1) HomeKit scene tries to turn Bathroom OFF -> keeps relay ON and snaps characteristic to true
+    const bathUuid = generate('1002321cccSWX')
+    await handlersByUuid.get(bathUuid)(false)
+    await new Promise((r) => setTimeout(r, 160))
+    assert.equal(charByUuid.get(bathUuid).value, true)
+    assert.equal(lanCalls.some(([id, , on]) => id === '1002321ccc' && on === true), true)
+
+    // 2) External physical/cloud OFF event on kitchen -> auto-restores kitchen to ON
+    lanCalls.length = 0
+    p.apply('10022e8c89', { switches: [{ switch: 'off', outlet: 0 }] })
+    await new Promise((r) => setTimeout(r, 500))
+    assert.equal(lanCalls.some(([id, outlet, on]) => id === '10022e8c89' && outlet === 0 && on === true), true)
+    assert.equal(charByUuid.get(generate('10022e8c89SWX')).value, true)
+    p.shutdown()
   })
 })

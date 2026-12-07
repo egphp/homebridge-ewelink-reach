@@ -61,10 +61,19 @@
       "lanTimeoutMs": {
         "title": "LAN Command Timeout (ms)",
         "type": "integer",
-        "default": 2000,
+        "default": 1500,
         "minimum": 500,
-        "maximum": 2500,
+        "maximum": 2400,
         "description": "Maximum wait for local LAN reply before falling back to Cloud (capped under HomeKit's 3s warning threshold)."
+      },
+      "alwaysOnDevices": {
+        "title": "Always-On Switches (Auto-Restore to ON)",
+        "type": "array",
+        "description": "Device names or eWeLink Device IDs (e.g. Bathroom, kitchen) that must stay ON at all times and automatically turn back ON if switched OFF.",
+        "items": {
+          "type": "string",
+          "placeholder": "Bathroom"
+        }
       }
     }
   },
@@ -79,10 +88,10 @@
     },
     {
       "type": "fieldset",
-      "title": "Local Network (LAN) & Pinned IPs",
+      "title": "Local Network (LAN), Always-On & Pinned IPs",
       "expandable": true,
       "expanded": false,
-      "items": ["autoDiscoverIps", "lanTimeoutMs", "ipMap"]
+      "items": ["alwaysOnDevices", "autoDiscoverIps", "lanTimeoutMs", "ipMap"]
     }
   ]
 }
