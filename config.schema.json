@@ -1,0 +1,20 @@
+{
+  "pluginAlias": "eWeLinkLocal",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Local-first eWeLink. Switches stay up when the internet drops.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "username": { "title": "eWeLink account", "type": "string" },
+      "password": { "title": "Password", "type": "string" },
+      "countryCode": { "title": "Country code", "type": "string", "default": "+20" },
+      "httpHost": { "title": "API host", "type": "string", "default": "eu-apia.coolkit.cc" },
+      "ipMap": {
+        "title": "Fixed IPs",
+        "type": "object",
+        "additionalProperties": { "type": "string" }
+      }
+    }
+  }
+}
