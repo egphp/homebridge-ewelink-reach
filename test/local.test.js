@@ -1,8 +1,11 @@
 import http from 'node:http'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+const { HapStatusError, HAPStatus } = createRequire('/usr/local/lib/node_modules/homebridge/package.json')('@homebridge/hap-nodejs')
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -258,6 +261,7 @@ describe('http device', () => {
 function commandHarness(license, now = new Date()) {
   const sends = []
   const platform = new Platform(() => {}, null, null)
+  platform.api = { hap: { HapStatusError, HAPStatus } }
   platform.license = license
   platform.now = () => now
   platform.config = { licensePath: '/missing-thabit-license.json' }
@@ -282,6 +286,152 @@ function commandHarness(license, now = new Date()) {
 }
 
 const door = { deviceId: 'door-1', name: 'Door', uiid: 1, channels: 1 }
+
+async function onSetHandle({ lan, cloudUp, cloudUpdate, license }) {
+  const sends = []
+  const handlers = []
+  const generate = (seed) => `onset-${seed}`
+  const deviceId = 'desk-1'
+  const service = {
+    setCharacteristic() { return service },
+    getCharacteristic() {
+      return {
+        onSet(fn) { handlers.push(fn) },
+        value: false,
+        updateValue() {},
+      }
+    },
+  }
+  const cached = {
+    UUID: generate(`${deviceId}SWX`),
+    plugin: '@homebridge-plugins/homebridge-ewelink',
+    platform: 'eWeLink',
+    displayName: 'Bedroom desk',
+    context: {},
+    getService() { return service },
+    addService() { throw new Error('cached service was recreated') },
+  }
+  let launch
+  const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+  const api = {
+    hap: {
+      uuid: { generate },
+      Categories: { SWITCH: 8, SENSOR: 10 },
+      Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+      Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+      HapStatusError,
+      HAPStatus,
+    },
+    platformAccessory: class {
+      constructor(name, id) {
+        this.displayName = name
+        this.UUID = id
+        this.context = {}
+      }
+    },
+    registerPlatformAccessories() {},
+    unregisterPlatformAccessories() {},
+    on(event, fn) {
+      if (event === 'didFinishLaunching') launch = fn
+    },
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'thabit-onset-'))
+  const registryPath = join(dir, 'registry.json')
+  writeFileSync(registryPath, JSON.stringify({
+    devices: [{
+      deviceId,
+      name: 'Bedroom desk',
+      uiid: 1,
+      model: 'BASIC',
+      ip: '10.0.0.9',
+      lanKey: 'test-key',
+      channels: 1,
+      names: {},
+      outlets: [],
+    }],
+  }))
+  const platform = new Platform(log, {
+    registryPath,
+    licensePath: join(dir, 'missing-license.json'),
+    monitor: false,
+  }, api)
+  platform.configureAccessory(cached)
+  await launch()
+  platform.license = license
+  platform.lan.sendSwitch = async (...args) => {
+    sends.push(['lan', ...args])
+    return lan(...args)
+  }
+  platform.lan.sendAll = platform.lan.sendSwitch
+  platform.cloud = {
+    up: cloudUp,
+    updateDevice: async (...args) => {
+      sends.push(['cloud', ...args])
+      return cloudUpdate(...args)
+    },
+  }
+  return { run: (value) => handlers[0](value), sends }
+}
+
+function assertCommunicationFailure(error) {
+  assert.equal(error instanceof HapStatusError, true)
+  assert.equal(error.hapStatus, HAPStatus.SERVICE_COMMUNICATION_FAILURE)
+  assert.equal(error.hapStatus, -70402)
+  return true
+}
+
+describe('On set handler', () => {
+  it('rejects a hung switch with a handled status before the slow warning', async () => {
+    for (const runNumber of [1, 2]) {
+      const handle = await onSetHandle({
+        lan: () => new Promise(() => {}),
+        cloudUp: false,
+        cloudUpdate: async () => { throw new Error('cloud down') },
+        license: grantLifetime({}),
+      })
+      const started = Date.now()
+      await assert.rejects(() => handle.run(true), assertCommunicationFailure)
+      const elapsed = Date.now() - started
+      assert.equal(elapsed < 3000, true, `run ${runNumber} took ${elapsed}`)
+      assert.deepEqual(handle.sends.filter((entry) => entry[0] === 'cloud'), [])
+    }
+  })
+
+  it('resolves when the LAN send answers', async () => {
+    const handle = await onSetHandle({
+      lan: async () => true,
+      cloudUp: false,
+      cloudUpdate: async () => { throw new Error('unused') },
+      license: grantLifetime({}),
+    })
+    await handle.run(true)
+    assert.equal(handle.sends[0][0], 'lan')
+    assert.equal(handle.sends.some((entry) => entry[0] === 'cloud'), false)
+  })
+
+  it('resolves through the cloud when the LAN misses and the cloud accepts', async () => {
+    const handle = await onSetHandle({
+      lan: async () => { throw new Error('lan miss') },
+      cloudUp: true,
+      cloudUpdate: async () => true,
+      license: grantLifetime({}),
+    })
+    await handle.run(false)
+    assert.equal(handle.sends.some((entry) => entry[0] === 'lan'), true)
+    assert.equal(handle.sends.some((entry) => entry[0] === 'cloud'), true)
+  })
+
+  it('rejects an inactive subscription with a handled status and sends nothing', async () => {
+    const handle = await onSetHandle({
+      lan: async () => true,
+      cloudUp: true,
+      cloudUpdate: async () => true,
+      license: null,
+    })
+    await assert.rejects(() => handle.run(true), assertCommunicationFailure)
+    assert.deepEqual(handle.sends, [])
+  })
+})
 
 describe('subscription gate', () => {
   it('does not send without a license, after expiry, or after a hand edit', async () => {
@@ -334,7 +484,7 @@ describe('subscription gate', () => {
     }
     await assert.rejects(
       () => run.platform.command(door, 'single', true),
-      /not reachable on the local network and the internet is down/,
+      (error) => error instanceof HapStatusError && error.hapStatus === HAPStatus.SERVICE_COMMUNICATION_FAILURE,
     )
     assert.deepEqual(run.sends, [])
   })
