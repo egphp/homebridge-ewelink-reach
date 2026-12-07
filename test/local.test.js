@@ -377,4 +377,63 @@ describe('cached home identity', () => {
     assert.deepEqual(registered, [])
     assert.deepEqual(removed, [])
   })
+
+  it('does not register a device that is not already in the Home cache', async () => {
+    const registered = []
+    const generate = (seed) => `fixture-${seed}`
+    const deviceId = 'dev-door'
+    const uuid = generate(`${deviceId}SWX`)
+    const service = {
+      setCharacteristic() { return service },
+      getCharacteristic() { return { onSet() {}, value: false, updateValue() {} } },
+    }
+    const cached = {
+      UUID: uuid,
+      plugin: '@homebridge-plugins/homebridge-ewelink',
+      platform: 'eWeLink',
+      displayName: 'Door',
+      context: {},
+      getService() { return service },
+      addService() { throw new Error('cached service was recreated') },
+    }
+    let launch
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const api = {
+      hap: {
+        uuid: { generate },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+      },
+      platformAccessory: class {
+        constructor(name, id) {
+          this.displayName = name
+          this.UUID = id
+          this.context = {}
+        }
+      },
+      registerPlatformAccessories(...args) { registered.push(args) },
+      unregisterPlatformAccessories() {},
+      on(event, fn) {
+        if (event === 'didFinishLaunching') launch = fn
+      },
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'thabit-extra-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [
+        { deviceId, name: 'Door', uiid: 1, model: 'BASIC', ip: '10.0.0.8', lanKey: 'test-key', channels: 1, names: {}, outlets: [] },
+        { deviceId: 'zb-bridge', name: 'ZBBridge-P', uiid: 66, model: 'ZBBridge', ip: null, lanKey: 'bridge-key', channels: 1, names: {}, outlets: [] },
+      ],
+    }))
+    const platform = new Platform(log, {
+      registryPath,
+      licensePath: join(dir, 'missing-license.json'),
+      monitor: false,
+    }, api)
+    platform.configureAccessory(cached)
+    await launch()
+    assert.deepEqual(registered, [])
+    assert.equal(platform.cached.has(generate('zb-bridgeSWX')), false)
+  })
 })
