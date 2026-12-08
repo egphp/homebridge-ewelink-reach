@@ -2,7 +2,7 @@
 
 ## Overview
 - **Display Name**: `eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink`
-- **npm Package**: `homebridge-ewelink-reach` (`v1.0.4`)
+- **npm Package**: `homebridge-ewelink-reach` (`v1.0.5`)
 - **Homebridge Platform Alias**: `eWeLink` (MUST NEVER CHANGE — preserves existing Apple Home pairings, rooms, scenes, and automations)
 - **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1432` (`awaiting-final-review`, 40/40 automated checks green; superseded API-created `#1426`)
 - **Public GitHub Repo**: `https://github.com/egphp/homebridge-ewelink-reach`
@@ -20,7 +20,8 @@
 2. **Offline-First LAN + Non-Blocking Cloud Fallback**:
    - `boot()` loads devices immediately from local registry (`api.user.storagePath()/ewelink-reach/registry.json`, falling back to legacy `ewelink-local/registry.json` or `cachedAccessories`) and starts mDNS + LAN control BEFORE initiating CoolKit Cloud login.
    - `cloud.start()` is never awaited as a gate for publishing accessories.
-   - Every `On` characteristic write handler MUST settle under `2500 ms` (`< 3000 ms` HAP-NodeJS slow threshold, splitting `<= 1200 ms` for LAN when Cloud is up so Cloud fallback always gets `>= 1300 ms`) and reject ONLY with `new api.hap.HapStatusError(api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)` (`-70402`), never a plain `Error`.
+   - Every `On` characteristic write handler MUST settle under `2500 ms` (`< 3000 ms` HAP-NodeJS slow threshold, splitting `<= 1200 ms` for LAN when Cloud is up so Cloud fallback always gets `>= 1300 ms`) and reject ONLY with `new api.hap.HapStatusError(api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)` (`-70402`), never a plain `Error`. Timed-out LAN `http.request` calls MUST be genuinely aborted via `AbortSignal` (preventing delayed ghost execution), failed commands MUST clear `pendingInternal` echo suppression + reconcile HAP `Characteristic.On` + sync late CoolKit Cloud acks, and `switchesPayload()` MUST emit **only** the explicitly commanded `outlet`(s) (never padding untouched channels from cached `outlets`, while keeping `LanControl.remember(device)` synchronized on every `apply` / `mergeCloud` / `recordLocalState`).
+   - `checkLanHealth()` MUST NEVER actively TCP-poll port `8081` on healthy Cloud-online or recently mDNS-seen switches (60s raw TCP `connect + RST` exhausts BL602 / `CK-BL602-4SW` LwIP HTTP sockets and triggers ~30-minute switch watchdog reboots), and `portOpen()` MUST close probe sockets gracefully with `socket.end()` (`FIN`) rather than bare `RST`.
    - `LanControl` and `CloudLink` MUST use **strictly 13-digit** monotonic millisecond `nextSequence()` strings (`String(this.lastSeq)`): BL602 / `MINIR4` (`uiid=138`) embedded HTTP handlers crash with `HTTP 500` on `>13`-digit sequences.
    - `LanControl.consume(packet, rinfo)` MUST read `rinfo.address` and `SRV -> A` record targets (`multicast-dns` never sets `packet.address`) so local switch IPs are captured and self-healed live from mDNS.
    - `setChar()` MUST call `characteristic.updateValue(value)` whenever `characteristic.statusCode` is non-zero (even if `characteristic.value === value`), and `bindSwitch()` / `bindMotion()` MUST register `onGet` that throws `HapStatusError(SERVICE_COMMUNICATION_FAILURE)` (`-70402`) when `!isDeviceReachable(device)` (offline on BOTH LAN and Cloud, e.g. unplugged `Bedroom desk`) while returning boolean state when reachable on either LAN or Cloud.

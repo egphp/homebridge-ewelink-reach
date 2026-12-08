@@ -239,28 +239,26 @@ describe('seal', () => {
 })
 
 describe('switches payload', () => {
-  it('sends every known channel when the rest of the state is cached', () => {
+  it('emits only the explicitly commanded channel and never pads untouched channels from cached state', () => {
     const payload = switchesPayload(
       { channels: 3, outlets: ['on', 'off', 'on'] },
-      new Map([[1, 'on']]),
+      new Map([[1, 'off']]),
+    )
+    assert.deepEqual(payload, [{ switch: 'off', outlet: 1 }])
+  })
+
+  it('emits multiple channels only when multiple channels are batched together', () => {
+    const payload = switchesPayload(
+      { channels: 3, outlets: ['on', 'off', 'on', 'off'] },
+      new Map([[1, 'off'], [2, 'off']]),
     )
     assert.deepEqual(payload, [
-      { switch: 'on', outlet: 0 },
-      { switch: 'on', outlet: 1 },
-      { switch: 'on', outlet: 2 },
+      { switch: 'off', outlet: 1 },
+      { switch: 'off', outlet: 2 },
     ])
   })
 
-  it('includes a channel the device advertised beyond the saved count', () => {
-    const payload = switchesPayload(
-      { channels: 3, outlets: ['off', 'off', 'on', 'off'] },
-      new Map([[0, 'on']]),
-    )
-    assert.equal(payload.length, 4)
-    assert.equal(payload[3].switch, 'off')
-  })
-
-  it('sends only the changed channel when the others are unknown', () => {
+  it('sends only the changed channel when others are unknown', () => {
     const payload = switchesPayload({ channels: 3, outlets: [] }, new Map([[0, 'off']]))
     assert.deepEqual(payload, [{ switch: 'off', outlet: 0 }])
   })
@@ -484,7 +482,7 @@ describe('http device', () => {
     })
     await control.sendSwitch('four', 2, true)
     const opened = openSeal('four-key', seen.data, seen.iv)
-    assert.equal(opened.switches[2].switch, 'on')
+    assert.deepEqual(opened.switches, [{ switch: 'on', outlet: 2 }])
     server.close()
   })
 })
@@ -539,14 +537,20 @@ async function onSetHandle({ lan, cloudUp, cloudUpdate, license }) {
   const handlers = []
   const generate = (seed) => `onset-${seed}`
   const deviceId = 'desk-1'
+  let charObj
   const service = {
     setCharacteristic() { return service },
     getCharacteristic() {
-      return {
+      charObj = {
         onSet(fn) { handlers.push(fn) },
         value: false,
-        updateValue() {},
+        statusCode: 0,
+        updateValue(v) {
+          if (v instanceof Error) this.statusCode = v.hapStatus || -70402
+          else { this.value = v; this.statusCode = 0 }
+        },
       }
+      return charObj
     },
   }
   const cached = {
@@ -625,7 +629,7 @@ async function onSetHandle({ lan, cloudUp, cloudUpdate, license }) {
       return cloudUpdate(...args)
     },
   }
-  return { run: (value) => handlers[0](value), sends }
+  return { run: (value) => handlers[0](value), sends, platform, characteristic: charObj }
 }
 
 function assertCommunicationFailure(error) {
@@ -1402,5 +1406,328 @@ describe('48-hour rolling activity history (internal Apple Home vs external wall
     const memHist = new ActivityHistory({ path: null, now: () => nowMs })
     memHist.record({ deviceName: 'Door', state: 'on', direction: 'internal' })
     assert.equal(memHist.list().length, 1)
+  })
+})
+
+describe('Phantom light turn-on, BL602 TCP health-probe & timeout desync regressions (v1.0.5)', () => {
+  it('never turns untouched multi-gang channels back ON after external wall/cloud OFF, and keeps LanControl outlets coherent', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-phantom-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [{
+        deviceId: '1002376a7f',
+        name: 'Master top',
+        uiid: 140,
+        model: 'CK-BL602-4SW-HS-03(140)',
+        ip: '192.168.0.161',
+        lanKey: '75d96eb4-c02f-4c93-bc1c-b8cad98ee71d',
+        channels: 3,
+        names: { '1': 'Master top SW1', '2': 'Master top SW2', '3': 'Master top SW3' },
+        outlets: ['on', 'off', 'off'],
+      }],
+    }))
+
+    let launch
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate: (s) => `ph-${s}` },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      platformAccessory: class {
+        constructor(name, id) { this.displayName = name; this.UUID = id; this.context = {} }
+        getService(type) {
+          if (type === 'Info') return { setCharacteristic() { return this } }
+          return { getCharacteristic: () => ({ value: false, onGet() {}, onSet() {}, updateValue(v) { this.value = v } }) }
+        }
+      },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, { licenseKey: TEST_KEY, autoDiscoverIps: false }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      historyPath: join(dir, 'history.json'),
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+    })
+    await launch()
+    p.license = makeLifetimeGrant()
+
+    let sentDecrypted = null
+    p.lan.postJson = async (_ip, _path, body) => {
+      sentDecrypted = openSeal('75d96eb4-c02f-4c93-bc1c-b8cad98ee71d', body.data, body.iv)
+      return { error: 0 }
+    }
+
+    // 1) Physical wall switch turns Master top SW1 (outlet 0) OFF
+    p.apply('1002376a7f', { switches: [{ outlet: 0, switch: 'off' }] }, { transport: 'lan', senderIp: '192.168.0.161' })
+    assert.equal(p.lan.devices.get('1002376a7f').outlets[0], 'off')
+
+    // 2) Apple Home commands Master top SW2 (outlet 1) OFF -> MUST NOT include outlet 0 = 'on'!
+    await p.command(p.deviceById('1002376a7f'), 1, false)
+    assert.deepEqual(sentDecrypted, { switches: [{ switch: 'off', outlet: 1 }] })
+    p.shutdown()
+  })
+
+  it('aborts timed-out LAN HTTP socket, clears internal echo suppression, and reconciles HAP characteristic after -70402 failure', async () => {
+    let serverSocketAborted = false
+    const server = await listen((req, _res) => {
+      req.on('close', () => {
+        if (!req.complete || !_res.writableEnded) serverSocketAborted = true
+      })
+      // Hang intentionally beyond lanTimeoutMs
+    })
+    const { port } = server.address()
+
+    const dir = mkdtempSync(join(tmpdir(), 'reach-abort-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [{
+        deviceId: '1002376a7f',
+        name: 'Master top',
+        uiid: 140,
+        ip: '127.0.0.1',
+        lanKey: '75d96eb4-c02f-4c93-bc1c-b8cad98ee71d',
+        channels: 3,
+        names: { '1': 'Master top SW1', '2': 'Master top SW2', '3': 'Master top SW3' },
+        outlets: ['on', 'off', 'off'],
+        online: true,
+        lanOnline: true,
+        cloudOnline: true,
+      }],
+    }))
+
+    const chars = new Map()
+    let launch
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate: (s) => `ab-${s}` },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      platformAccessory: class {
+        constructor(name, id) { this.displayName = name; this.UUID = id; this.context = {} }
+        getService(type) {
+          if (type === 'Info') return { setCharacteristic() { return this } }
+          let c = chars.get(this.UUID)
+          if (!c) {
+            c = {
+              value: false,
+              statusCode: 0,
+              setHandler: null,
+              onGet() {},
+              onSet(fn) { this.setHandler = fn },
+              updateValue(v) {
+                if (v instanceof Error) this.statusCode = v.hapStatus || -70402
+                else { this.value = v; this.statusCode = 0 }
+              },
+            }
+            chars.set(this.UUID, c)
+          }
+          return { getCharacteristic: () => c }
+        }
+      },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, { licenseKey: TEST_KEY, autoDiscoverIps: false, lanTimeoutMs: 500 }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      historyPath: join(dir, 'history.json'),
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+    })
+    await launch()
+    p.license = makeLifetimeGrant()
+
+    // Wire postJson to our local hanging TCP server with AbortSignal support
+    p.lan.postJson = (ip, path, body, timeoutMs, signal) => new Promise((resolve, reject) => {
+      const payload = JSON.stringify(body)
+      const req = http.request({ host: ip, port, path, method: 'POST', timeout: timeoutMs }, (res) => {
+        res.resume()
+        res.on('end', () => resolve({ error: 0 }))
+      })
+      if (signal) {
+        signal.addEventListener('abort', () => {
+          req.destroy()
+          reject(Object.assign(new Error('aborted'), { code: 'ABORT_ERR' }))
+        }, { once: true })
+      }
+      req.on('error', reject)
+      req.end(payload)
+    })
+    let refreshFetched = 0
+    p.cloud = {
+      up: true,
+      updateDevice: async () => { throw new Error('cloud timeout') },
+      fetchDevices: async () => {
+        refreshFetched += 1
+        return []
+      },
+    }
+
+    const sw1Char = chars.get('ab-1002376a7fSW1')
+    assert.equal(sw1Char.value, true)
+
+    // Simulate HAP-NodeJS mutating characteristic.value = false before calling onSet(false), then command failing
+    sw1Char.value = false
+    await assert.rejects(() => sw1Char.setHandler(false), assertCommunicationFailure)
+
+    await new Promise((r) => setTimeout(r, 120))
+    assert.equal(serverSocketAborted, true, 'timed-out LAN HTTP socket must be destroyed immediately')
+    assert.equal(p.pendingInternal.size, 0, 'failed command must clear internal echo suppression')
+    assert.equal(sw1Char.value, true, 'HAP characteristic must reconcile back to confirmed ON state instead of falsely showing OFF')
+    assert.equal(refreshFetched, 1, 'failed command must trigger live cloud state reconciliation')
+
+    p.shutdown()
+    server.close()
+  })
+
+  it('does not hammer healthy Cloud-online switches on TCP port 8081 during checkLanHealth, and refreshes real state on reconnect', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-health-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [{
+        deviceId: '1002376a7f',
+        name: 'Master top',
+        uiid: 140,
+        ip: '192.168.0.161',
+        lanKey: 'k',
+        channels: 3,
+        names: { '1': 'Master top SW1' },
+        outlets: ['on', 'off', 'off'],
+        online: true,
+        lanOnline: true,
+        cloudOnline: true,
+      }],
+    }))
+
+    const chars = new Map()
+    let launch
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate: (s) => `hl-${s}` },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      platformAccessory: class {
+        constructor(name, id) { this.displayName = name; this.UUID = id; this.context = {} }
+        getService(type) {
+          if (type === 'Info') return { setCharacteristic() { return this } }
+          let c = chars.get(this.UUID)
+          if (!c) {
+            c = {
+              value: false,
+              statusCode: 0,
+              onGet() {},
+              onSet() {},
+              updateValue(v) {
+                if (v instanceof Error) this.statusCode = v.hapStatus || -70402
+                else { this.value = v; this.statusCode = 0 }
+              },
+            }
+            chars.set(this.UUID, c)
+          }
+          return { getCharacteristic: () => c }
+        }
+      },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, { licenseKey: TEST_KEY, autoDiscoverIps: false }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      historyPath: join(dir, 'history.json'),
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+    })
+    await launch()
+
+    let tcpProbes = 0
+    let mdnsQueries = 0
+    p.lan.probeReachable = async () => {
+      tcpProbes += 1
+      return true
+    }
+    p.lan.queryDevice = () => {
+      mdnsQueries += 1
+    }
+    p.cloud = {
+      up: true,
+      fetchDevices: async () => {
+        // Device rebooted with startup="off" while offline -> Cloud now reports all channels off
+        p.mergeCloud([{
+          deviceid: '1002376a7f',
+          name: 'Master top',
+          online: true,
+          extra: { uiid: 140 },
+          params: { switches: [{ outlet: 0, switch: 'off' }, { outlet: 1, switch: 'off' }, { outlet: 2, switch: 'off' }] },
+        }])
+      },
+    }
+
+    // 1) Healthy Cloud-online switch -> checkLanHealth MUST NOT open TCP sockets to port 8081!
+    await p.checkLanHealth()
+    assert.equal(tcpProbes, 0)
+
+    // 2) Device goes offline, reboots physically to OFF, and comes back online -> refreshes true OFF state!
+    p.setDeviceOnline(p.deviceById('1002376a7f'), false, { detail: 'rebooting' })
+    assert.equal(chars.get('hl-1002376a7fSW1').statusCode, -70402)
+
+    await p.checkLanHealth()
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(tcpProbes, 1)
+    assert.equal(mdnsQueries >= 1, true)
+    assert.equal(chars.get('hl-1002376a7fSW1').statusCode, 0)
+    assert.equal(chars.get('hl-1002376a7fSW1').value, false, 'reconnected switch must refresh real OFF state instead of keeping stale ON')
+    assert.equal(p.lan.devices.get('1002376a7f').outlets[0], 'off')
+    p.shutdown()
+  })
+
+  it('immediately syncs HomeKit characteristic, registry, and LanControl if a slow Cloud command acks after HomeKit 2.5s budget', async () => {
+    let resolveLateCloud
+    const handle = await onSetHandle({
+      lan: async () => { throw new Error('LAN timeout') },
+      cloudUp: true,
+      cloudUpdate: () => new Promise((resolve) => {
+        resolveLateCloud = resolve
+      }),
+      license: makeLifetimeGrant(),
+    })
+
+    // Force withinBudget timeout (<2.5s) while Cloud WS request is still in-flight
+    await assert.rejects(() => handle.run(true), assertCommunicationFailure)
+    assert.equal(handle.characteristic.value, false)
+
+    // 400ms after HomeKit rejected with -70402, CoolKit WS replies { error: 0 } (no params echo)
+    resolveLateCloud({ error: 0 })
+    await new Promise((r) => setTimeout(r, 80))
+
+    assert.equal(handle.characteristic.value, true, 'HomeKit characteristic must immediately reflect late Cloud ON ack')
+    assert.equal(handle.platform.devices[0].outlets[0], 'on')
+    assert.equal(handle.platform.lan.devices.get('desk-1').outlets[0], 'on')
+    handle.platform.shutdown()
   })
 })
