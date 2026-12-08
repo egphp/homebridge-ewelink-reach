@@ -4,7 +4,7 @@
 - **Display Name**: `eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink`
 - **npm Package**: `homebridge-ewelink-reach` (`v1.0.4`)
 - **Homebridge Platform Alias**: `eWeLink` (MUST NEVER CHANGE — preserves existing Apple Home pairings, rooms, scenes, and automations)
-- **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1426`
+- **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1432` (`awaiting-final-review`, 40/40 automated checks green; superseded API-created `#1426`)
 - **Public GitHub Repo**: `https://github.com/egphp/homebridge-ewelink-reach`
 - **Private Mirror Repo**: `https://github.com/egphp/homebridge-ewelink-local`
 - **Subscription & Checkout**: `$4 / month` (`210 EGP`) via Paymob recurring plan `#13535` at `https://egphp.com/account/checkout.php?plan=ewelink-reach-pro`
