@@ -2,6 +2,7 @@
   "pluginAlias": "eWeLink",
   "pluginType": "platform",
   "singular": true,
+  "customUi": true,
   "headerDisplay": "**eWeLink Reach** keeps your eWeLink & Sonoff switches working **100% locally on LAN even when the internet is down**, with automatic Cloud fallback when online. Drop-in compatible with existing Apple Home rooms & automations. [Subscribe ($4/month via Paymob)](https://egphp.com/account/checkout.php?plan=ewelink-reach-pro)",
   "footerDisplay": "Need help or manage your subscription? Visit [egphp.com/account](https://egphp.com/account/services.php). Cancellations always stay active until the end of your paid month.",
   "schema": {
@@ -74,6 +75,12 @@
           "type": "string",
           "placeholder": "Bathroom"
         }
+      },
+      "clientNames": {
+        "title": "Apple Home Device / Member Labels (Optional)",
+        "type": "object",
+        "description": "Optional friendly labels for 48-hour activity logs, keyed by local IP (e.g. 192.168.0.152 -> Apple TV Hub) or HomeKit Pairing ID prefix (e.g. E802427B -> Michael).",
+        "additionalProperties": { "type": "string" }
       }
     }
   },
@@ -88,10 +95,10 @@
     },
     {
       "type": "fieldset",
-      "title": "Local Network (LAN), Always-On & Pinned IPs",
+      "title": "Local Network (LAN), Always-On, History Labels & Pinned IPs",
       "expandable": true,
       "expanded": false,
-      "items": ["alwaysOnDevices", "autoDiscoverIps", "lanTimeoutMs", "ipMap"]
+      "items": ["alwaysOnDevices", "clientNames", "autoDiscoverIps", "lanTimeoutMs", "ipMap"]
     }
   ]
 }

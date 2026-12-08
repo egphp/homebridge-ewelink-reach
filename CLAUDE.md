@@ -2,7 +2,7 @@
 
 ## Overview
 - **Display Name**: `eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink`
-- **npm Package**: `homebridge-ewelink-reach` (`v1.0.2`)
+- **npm Package**: `homebridge-ewelink-reach` (`v1.0.3`)
 - **Homebridge Platform Alias**: `eWeLink` (MUST NEVER CHANGE — preserves existing Apple Home pairings, rooms, scenes, and automations)
 - **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1426`
 - **Public GitHub Repo**: `https://github.com/egphp/homebridge-ewelink-reach`
@@ -23,7 +23,8 @@
    - Every `On` characteristic write handler MUST settle under `2500 ms` (`< 3000 ms` HAP-NodeJS slow threshold, splitting `<= 1200 ms` for LAN when Cloud is up so Cloud fallback always gets `>= 1300 ms`) and reject ONLY with `new api.hap.HapStatusError(api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)` (`-70402`), never a plain `Error`.
    - `LanControl` and `CloudLink` MUST use **strictly 13-digit** monotonic millisecond `nextSequence()` strings (`String(this.lastSeq)`): BL602 / `MINIR4` (`uiid=138`) embedded HTTP handlers crash with `HTTP 500` on `>13`-digit sequences.
    - `LanControl.consume(packet, rinfo)` MUST read `rinfo.address` and `SRV -> A` record targets (`multicast-dns` never sets `packet.address`) so local switch IPs are captured and self-healed live from mDNS.
-   - `setChar()` MUST call `characteristic.updateValue(value)` whenever `characteristic.statusCode` is non-zero (even if `characteristic.value === value`), and `bindSwitch()` MUST register `onGet` returning boolean state so transient write errors never leave sticky `-70402` ("No Response") on Apple Home reads.
+   - `setChar()` MUST call `characteristic.updateValue(value)` whenever `characteristic.statusCode` is non-zero (even if `characteristic.value === value`), and `bindSwitch()` / `bindMotion()` MUST register `onGet` that throws `HapStatusError(SERVICE_COMMUNICATION_FAILURE)` (`-70402`) when `!isDeviceReachable(device)` (offline on BOTH LAN and Cloud, e.g. unplugged `Bedroom desk`) while returning boolean state when reachable on either LAN or Cloud.
+   - `ActivityHistory` (`lib/history.js` → `ewelink-reach/history.json`) records a rolling **48-hour** activity log distinguishing **Internal** Apple Home commands (`HAPConnection.remoteAddress` + `pairingId` + `admin`/`member_or_hub` role + Always-On guard) from **External** state changes (`Physical Wall Switch` `userAgent=device`, `eWeLink App` `userAgent=app`, local `LAN mDNS`, motion, and online/offline transitions), exposed via `homebridge-ui/` (`customUi: true`) and `npm run history`.
    - `alwaysOnDevices` (e.g. `["Bathroom", "kitchen"]`) keeps critical switches permanently `ON`, snapping HomeKit back to `ON` on `onSet(false)` and auto-restoring `ON` if an external/power event reports `off`.
    - On macOS hosts with VPN/`utun` interfaces, `bridge.bind` MUST be `["en1", "0.0.0.0"]` so Homebridge never advertises unreachable `utun`/`anpi` IPv6 `AAAA` records to Apple Home.
 

@@ -3,13 +3,14 @@
   "displayName": "eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink",
   "alias": "eWeLink",
   "type": "module",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Zero-outage Homebridge plugin for eWeLink & Sonoff switches. Instant offline LAN control when internet drops, automatic cloud fallback when online, pinned static IPs with auto-discovery, and seamless drop-in Apple Home migration.",
   "author": "EGPHP <m@egphp.com> (https://egphp.com)",
   "license": "MIT",
   "main": "lib/index.js",
   "files": [
     "lib/",
+    "homebridge-ui/",
     "assets/",
     "config.schema.json",
     "README.md",
@@ -56,6 +57,7 @@
     "multicast-dns": "^7.2.5"
   },
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "history": "node lib/history-cli.js"
   }
 }

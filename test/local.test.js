@@ -12,6 +12,14 @@ import assert from 'node:assert/strict'
 
 import { CloudLink } from '../lib/cloud.js'
 import { openSeal, seal } from '../lib/crypto.js'
+import {
+  ActivityHistory,
+  backfillFromHomebridgeLog,
+  describeExternalActor,
+  describeHapActor,
+  HISTORY_WINDOW_MS,
+  loadHistory,
+} from '../lib/history.js'
 import { LanControl, switchesPayload } from '../lib/lan.js'
 import {
   authorizeCommand,
@@ -1136,5 +1144,258 @@ describe('Apple Home recovery, Cloud budget & Always-On switches', () => {
     assert.equal(lanCalls.some(([id, outlet, on]) => id === '10022e8c89' && outlet === 0 && on === true), true)
     assert.equal(charByUuid.get(generate('10022e8c89SWX')).value, true)
     p.shutdown()
+  })
+
+  it('marks unplugged/offline switches (Bedroom desk) as No Response (-70402) instead of showing stale ON, while keeping LAN switches online without Cloud', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-offline-desk-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [
+        { deviceId: '10011f2441', name: 'Bedroom desk', uiid: 1, model: 'BASIC', ip: null, lanKey: 'd-key', channels: 1, names: {}, outlets: ['on'] },
+        { deviceId: '10022e937d', name: 'Bedroom left', uiid: 138, model: 'MINIR4', ip: '192.168.0.14', lanKey: 'l-key', channels: 1, names: {}, outlets: ['on'] },
+      ],
+    }))
+
+    const chars = new Map()
+    const generate = (seed) => `desk-${seed}`
+    let launch
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      platformAccessory: class {
+        constructor(name, id) {
+          this.displayName = name
+          this.UUID = id
+          this.context = {}
+        }
+        getService(type) {
+          if (type === 'Info') return { setCharacteristic() { return this } }
+          let c = chars.get(this.UUID)
+          if (!c) {
+            c = {
+              value: false,
+              statusCode: 0,
+              getHandler: null,
+              setHandler: null,
+              onGet(fn) { this.getHandler = fn },
+              onSet(fn) { this.setHandler = fn },
+              updateValue(v) {
+                if (v instanceof Error) {
+                  this.statusCode = v.hapStatus || -70402
+                } else {
+                  this.value = v
+                  this.statusCode = 0
+                }
+              },
+            }
+            chars.set(this.UUID, c)
+          }
+          return { getCharacteristic: () => c }
+        }
+      },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, { licenseKey: TEST_KEY, autoDiscoverIps: false }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      historyPath: join(dir, 'history.json'),
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+    })
+    await launch()
+    p.lan.probeReachable = async (id) => id === '10022e937d'
+
+    // Cloud sync reports BOTH devices online:false (e.g. Bedroom desk unplugged, Bedroom left internet-blocked but alive on LAN)
+    p.mergeCloud([
+      { deviceid: '10011f2441', name: 'Bedroom desk', online: false, extra: { uiid: 1 }, params: { switch: 'on' } },
+      { deviceid: '10022e937d', name: 'Bedroom left', online: false, extra: { uiid: 138 }, params: { switches: [{ outlet: 0, switch: 'on' }] } },
+    ])
+    await new Promise((r) => setTimeout(r, 30))
+
+    const deskChar = chars.get(generate('10011f2441SWX'))
+    const leftChar = chars.get(generate('10022e937dSWX'))
+
+    // 1) Bedroom desk is offline on BOTH Cloud & LAN -> statusCode = -70402, value = false, onGet throws -70402!
+    assert.equal(deskChar.value, false)
+    assert.equal(deskChar.statusCode, -70402)
+    assert.throws(() => deskChar.getHandler(), assertCommunicationFailure)
+
+    // 2) Bedroom left is alive on local LAN -> stays online & reports real ON state!
+    assert.equal(leftChar.statusCode, 0)
+    assert.equal(leftChar.getHandler(), true)
+
+    // 3) Bedroom desk plugs back in (sysmsg online: true + switch: off) -> recovers immediately!
+    p.apply('10011f2441', { online: true, switch: 'off' }, { transport: 'cloud', action: 'sysmsg' })
+    assert.equal(deskChar.statusCode, 0)
+    assert.equal(deskChar.getHandler(), false)
+    p.shutdown()
+  })
+})
+
+describe('48-hour rolling activity history (internal Apple Home vs external wall/app)', () => {
+  it('records internal Apple Home actor IP/pairing role, suppresses LAN/Cloud self-echoes, and enriches external wall/app events while pruning >48h', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-history-'))
+    const registryPath = join(dir, 'registry.json')
+    const historyPath = join(dir, 'history.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [
+        { deviceId: '10022ea08a', name: 'Reception right', uiid: 138, model: 'MINIR4', ip: '192.168.0.178', lanKey: 'r-key', channels: 1, names: {}, outlets: ['off'] },
+      ],
+    }))
+
+    let currentMs = Date.parse('2026-12-08T12:00:00Z')
+    let setHandler
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate: (s) => `h-${s}` },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      platformAccessory: class {
+        constructor(name, id) {
+          this.displayName = name
+          this.UUID = id
+          this.context = {}
+        }
+        getService(type) {
+          if (type === 'Info') return { setCharacteristic() { return this } }
+          return {
+            getCharacteristic: () => ({
+              value: false,
+              onGet() {},
+              onSet(fn) { setHandler = fn },
+              updateValue(v) { if (!(v instanceof Error)) this.value = v },
+            }),
+          }
+        }
+      },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') this._launch = fn },
+    }
+
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, {
+      licenseKey: TEST_KEY,
+      autoDiscoverIps: false,
+      clientNames: { '192.168.0.152': 'Apple TV Hub' },
+    }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      historyPath,
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+    })
+    p.now = () => new Date(currentMs)
+    await api._launch()
+    p.pairedPermissions = { 'E802427B-ED43-46A7-B6B3-B26B1C81E8C7': 'admin' }
+    p.license = makeLifetimeGrant(new Date(currentMs))
+    p.lan.sendSwitch = async (id, _outlet, _on, cap) => {
+      assert.equal(verifyCapability(cap, id), true)
+      return true
+    }
+
+    // Seed an old entry from 49 hours ago -> must be pruned automatically
+    p.history.record({
+      ts: currentMs - (HISTORY_WINDOW_MS + 3600 * 1000),
+      deviceId: '10022ea08a',
+      deviceName: 'Reception right',
+      state: 'on',
+      direction: 'internal',
+      source: 'apple_home',
+      actor: 'Old 49h entry',
+    })
+
+    // 1) Internal Apple Home toggle ON with HAPConnection
+    await setHandler(true, {}, {
+      remoteAddress: '::ffff:192.168.0.152',
+      username: 'E802427B-ED43-46A7-B6B3-B26B1C81E8C7',
+    })
+
+    // Switch echoes state over LAN mDNS 40ms later & Cloud WS 120ms later -> MUST NOT add duplicate external rows!
+    currentMs += 40
+    p.apply('10022ea08a', { switches: [{ outlet: 0, switch: 'on' }] }, { transport: 'lan', senderIp: '192.168.0.178' })
+    currentMs += 80
+    p.apply('10022ea08a', { switches: [{ outlet: 0, switch: 'on' }] }, { transport: 'cloud', userAgent: 'device' })
+
+    assert.equal(p.history.list().length, 1)
+    const internalEv = p.history.list()[0]
+    assert.equal(internalEv.direction, 'internal')
+    assert.equal(internalEv.source, 'apple_home')
+    assert.equal(internalEv.state, 'on')
+    assert.equal(internalEv.remoteIp, '192.168.0.152')
+    assert.equal(internalEv.pairingRole, 'admin')
+    assert.match(internalEv.actor, /Apple TV Hub/)
+    assert.match(internalEv.actor, /192\.168\.0\.152/)
+
+    // 2) 10 minutes later, someone physically presses the wall switch OFF:
+    // LAN mDNS arrives first, then CoolKit WS arrives 150ms later with userAgent: 'device'
+    currentMs += 10 * 60 * 1000
+    p.apply('10022ea08a', { switches: [{ outlet: 0, switch: 'off' }] }, { transport: 'lan', senderIp: '192.168.0.178' })
+    currentMs += 150
+    p.apply('10022ea08a', { switches: [{ outlet: 0, switch: 'off' }] }, { transport: 'cloud', userAgent: 'device' })
+
+    // 3) 5 minutes later, someone turns it ON from the eWeLink mobile app (userAgent: 'app')
+    currentMs += 5 * 60 * 1000
+    p.apply('10022ea08a', { switches: [{ outlet: 0, switch: 'on' }] }, { transport: 'cloud', userAgent: 'app' })
+
+    p.shutdown()
+    const saved = loadHistory(historyPath, currentMs)
+    assert.equal(saved.length, 3)
+    assert.equal(saved[0].direction, 'internal')
+    assert.equal(saved[1].direction, 'external')
+    assert.equal(saved[1].source, 'wall_switch')
+    assert.equal(saved[1].state, 'off')
+    assert.match(saved[1].actor, /Physical Wall Switch/)
+    assert.equal(saved[2].direction, 'external')
+    assert.equal(saved[2].source, 'ewelink_app')
+    assert.equal(saved[2].state, 'on')
+    assert.match(saved[2].actor, /eWeLink App/)
+  })
+
+  it('backfills recent 48-hour [eWeLink] events from homebridge.log while ignoring entries older than 48h', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-backfill-'))
+    const logPath = join(dir, 'homebridge.log')
+    const nowMs = Date.parse('2026-12-08T20:00:00Z')
+    writeFileSync(logPath, [
+      '[12/5/2026, 10:00:00 AM] [eWeLink] Bedroom left set on on LAN',
+      '[12/8/2026, 7:35:39 PM] [eWeLink] Bedroom right set on on LAN',
+      '[12/8/2026, 9:09:12 PM] [eWeLink] Bedroom desk command failed (LAN: no LAN IP, Cloud: cloud 503)',
+    ].join('\n'))
+    const devices = [
+      { deviceId: '10022ea14c', name: 'Bedroom right' },
+      { deviceId: '10011f2441', name: 'Bedroom desk' },
+    ]
+    const imported = backfillFromHomebridgeLog(logPath, devices, nowMs)
+    assert.equal(imported.length, 2)
+    assert.equal(imported[0].deviceId, '10022ea14c')
+    assert.equal(imported[0].state, 'on')
+    assert.equal(imported[1].deviceId, '10011f2441')
+    assert.equal(imported[1].ok, false)
+
+    // Verify helper descriptions directly
+    const hapActor = describeHapActor({ remoteAddress: '192.168.0.20', username: '4DEFF3BA-1111' }, { '4DEFF3BA-1111': 'member_or_hub' })
+    assert.equal(hapActor.pairingRole, 'member_or_hub')
+    const extActor = describeExternalActor({ transport: 'cloud', userAgent: 'device', senderIp: '192.168.0.14' })
+    assert.equal(extActor.source, 'wall_switch')
+    const memHist = new ActivityHistory({ path: null, now: () => nowMs })
+    memHist.record({ deviceName: 'Door', state: 'on', direction: 'internal' })
+    assert.equal(memHist.list().length, 1)
   })
 })

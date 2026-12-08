@@ -1,0 +1,541 @@
+<style>
+  :root {
+    --bg: #0a0a0c;
+    --s1: #111114;
+    --s2: #17171b;
+    --s3: #1e1e24;
+    --line: rgba(255, 255, 255, 0.06);
+    --line-2: rgba(255, 255, 255, 0.11);
+    --ink: #f7f8f8;
+    --ink-2: rgba(180, 188, 208, 0.78);
+    --ink-3: rgba(180, 188, 208, 0.48);
+    --red: #f4676b;
+    --red-bg: rgba(244, 103, 107, 0.10);
+    --red-line: rgba(244, 103, 107, 0.28);
+    --amber: #e3a008;
+    --amber-bg: rgba(227, 160, 8, 0.10);
+    --amber-line: rgba(227, 160, 8, 0.28);
+    --blue: #5b8def;
+    --blue-bg: rgba(91, 141, 239, 0.11);
+    --blue-line: rgba(91, 141, 239, 0.30);
+    --green: #3fb27f;
+    --green-bg: rgba(63, 178, 127, 0.11);
+    --green-line: rgba(63, 178, 127, 0.28);
+    --r-1: 6px;
+    --r-2: 10px;
+    --r-3: 14px;
+  }
+
+  .reach-shell {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+    background: var(--bg);
+    border-radius: var(--r-3);
+    padding: 18px;
+    margin-bottom: 16px;
+    box-shadow: inset 0 0 0 1px var(--line-2);
+  }
+
+  .reach-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .reach-title {
+    font-size: 17px;
+    font-weight: 600;
+    margin: 0;
+    color: var(--ink);
+  }
+
+  .reach-sub {
+    font-size: 12px;
+    color: var(--ink-2);
+    margin: 2px 0 0;
+  }
+
+  .reach-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .reach-btn {
+    background: var(--s2);
+    color: var(--ink);
+    border: none;
+    box-shadow: inset 0 0 0 1px var(--line-2);
+    border-radius: var(--r-1);
+    padding: 7px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .reach-btn:hover {
+    background: var(--s3);
+  }
+
+  .reach-btn-primary {
+    background: var(--blue-bg);
+    color: var(--blue);
+    box-shadow: inset 0 0 0 1px var(--blue-line);
+  }
+
+  .reach-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 16px;
+    border-radius: var(--r-2);
+    background: var(--s1);
+    box-shadow: inset 0 0 0 1px var(--line);
+    margin-bottom: 16px;
+  }
+
+  .reach-banner.warn {
+    background: var(--red-bg);
+    box-shadow: inset 0 0 0 1px var(--red-line);
+  }
+
+  .reach-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .reach-card {
+    background: var(--s1);
+    border-radius: var(--r-2);
+    padding: 12px 14px;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .reach-card-label {
+    font-size: 12px;
+    color: var(--ink-2);
+    font-weight: 500;
+  }
+
+  .reach-card-val {
+    font-size: 24px;
+    font-weight: 600;
+    margin-top: 4px;
+    color: var(--ink);
+  }
+
+  .reach-card-val.offline-alert {
+    color: var(--red);
+  }
+
+  .reach-devices-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+
+  .reach-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--r-1);
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--s1);
+    color: var(--ink-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .reach-chip.offline {
+    background: var(--red-bg);
+    color: var(--red);
+    box-shadow: inset 0 0 0 1px var(--red-line);
+  }
+
+  .reach-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ink-3);
+  }
+
+  .reach-dot.on {
+    background: var(--green);
+  }
+
+  .reach-dot.offline {
+    background: var(--red);
+  }
+
+  .reach-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .reach-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .reach-pill {
+    background: var(--s1);
+    color: var(--ink-2);
+    border: none;
+    border-radius: var(--r-1);
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .reach-pill.active {
+    background: var(--blue-bg);
+    color: var(--blue);
+    box-shadow: inset 0 0 0 1px var(--blue-line);
+  }
+
+  .reach-search {
+    background: var(--s1);
+    color: var(--ink);
+    border: none;
+    box-shadow: inset 0 0 0 1px var(--line-2);
+    border-radius: var(--r-1);
+    padding: 6px 10px;
+    font-size: 12px;
+    min-width: 190px;
+  }
+
+  .reach-table-wrap {
+    background: var(--s1);
+    border-radius: var(--r-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+    overflow-x: auto;
+    max-height: 440px;
+    overflow-y: auto;
+  }
+
+  .reach-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+  }
+
+  .reach-table th {
+    position: sticky;
+    top: 0;
+    background: var(--s2);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .reach-table td {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+    vertical-align: middle;
+  }
+
+  .reach-table tr:last-child td {
+    border-bottom: none;
+  }
+
+  .reach-badge {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: var(--r-1);
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: inset 0 0 0 1px var(--line-2);
+    background: var(--s2);
+    color: var(--ink-2);
+  }
+
+  .reach-badge.on {
+    background: var(--green-bg);
+    color: var(--green);
+    box-shadow: inset 0 0 0 1px var(--green-line);
+  }
+
+  .reach-badge.off {
+    background: var(--s2);
+    color: var(--ink-2);
+  }
+
+  .reach-badge.offline,
+  .reach-badge.failed {
+    background: var(--red-bg);
+    color: var(--red);
+    box-shadow: inset 0 0 0 1px var(--red-line);
+  }
+
+  .reach-badge.internal {
+    background: var(--blue-bg);
+    color: var(--blue);
+    box-shadow: inset 0 0 0 1px var(--blue-line);
+  }
+
+  .reach-badge.external {
+    background: var(--amber-bg);
+    color: var(--amber);
+    box-shadow: inset 0 0 0 1px var(--amber-line);
+  }
+
+  .reach-empty {
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--ink-2);
+    font-size: 13px;
+  }
+
+  .reach-muted {
+    color: var(--ink-3);
+    font-size: 11px;
+  }
+</style>
+
+<div class="reach-shell">
+  <div class="reach-top">
+    <div>
+      <h2 class="reach-title">eWeLink Reach — Live Reachability &amp; 48-Hour Activity</h2>
+      <p class="reach-sub" id="reachUpdated">Loading live switch states and 48h history...</p>
+    </div>
+    <div class="reach-actions">
+      <button type="button" class="reach-btn" id="btnRefresh">Refresh Now</button>
+      <button type="button" class="reach-btn reach-btn-primary" id="btnToggleSettings">Hide Settings Form</button>
+    </div>
+  </div>
+
+  <div class="reach-banner" id="reachBanner">
+    <span id="reachBannerText">Checking all paired switches...</span>
+  </div>
+
+  <div class="reach-metrics">
+    <div class="reach-card">
+      <div class="reach-card-label">Online Switches</div>
+      <div class="reach-card-val" id="valOnline">—</div>
+    </div>
+    <div class="reach-card">
+      <div class="reach-card-label">Offline (No Response)</div>
+      <div class="reach-card-val" id="valOffline">—</div>
+    </div>
+    <div class="reach-card">
+      <div class="reach-card-label">Internal (Apple Home · 48h)</div>
+      <div class="reach-card-val" id="valInternal">—</div>
+    </div>
+    <div class="reach-card">
+      <div class="reach-card-label">External (Wall / App · 48h)</div>
+      <div class="reach-card-val" id="valExternal">—</div>
+    </div>
+  </div>
+
+  <div class="reach-devices-strip" id="deviceStrip"></div>
+
+  <div class="reach-toolbar">
+    <div class="reach-filters" id="filterPills">
+      <button type="button" class="reach-pill active" data-filter="all">All (48h)</button>
+      <button type="button" class="reach-pill" data-filter="internal">Internal · Apple Home</button>
+      <button type="button" class="reach-pill" data-filter="external">External · Wall / eWeLink</button>
+      <button type="button" class="reach-pill" data-filter="offline">Offline &amp; Failures</button>
+    </div>
+    <input type="search" class="reach-search" id="searchBox" placeholder="Filter by switch or IP..." />
+  </div>
+
+  <div class="reach-table-wrap">
+    <table class="reach-table">
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Switch</th>
+          <th>State</th>
+          <th>Origin</th>
+          <th>Who / Source &amp; Path</th>
+        </tr>
+      </thead>
+      <tbody id="historyBody">
+        <tr>
+          <td colspan="5" class="reach-empty">Loading 48-hour activity history...</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  (function () {
+    let currentData = { devices: [], events: [], summary: {} };
+    let activeFilter = 'all';
+    let searchQuery = '';
+    let settingsVisible = true;
+    let lastFingerprint = '';
+
+    function esc(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function fmtTime(ts) {
+      if (!ts) return '—';
+      const d = new Date(ts);
+      return d.toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+    }
+
+    function renderDevices(devices) {
+      const strip = document.getElementById('deviceStrip');
+      const offline = devices.filter((d) => !d.online);
+      const banner = document.getElementById('reachBanner');
+      const bannerText = document.getElementById('reachBannerText');
+
+      if (offline.length > 0) {
+        banner.className = 'reach-banner warn';
+        const names = offline.map((d) => '<bdi>' + esc(d.name) + '</bdi>').join(', ');
+        bannerText.innerHTML = '<strong>' + offline.length + ' offline switch' + (offline.length > 1 ? 'es' : '') + ' marked No Response in Apple Home:</strong> ' + names;
+      } else {
+        banner.className = 'reach-banner';
+        bannerText.textContent = 'All ' + devices.length + ' switches are online and responsive.';
+      }
+
+      const sorted = [...devices].sort((a, b) => (a.online === b.online ? a.name.localeCompare(b.name) : (a.online ? 1 : -1)));
+      strip.innerHTML = sorted.map((d) => {
+        const anyOn = Array.isArray(d.outlets) && d.outlets.some((o) => o === 'on');
+        const dotClass = !d.online ? 'offline' : (anyOn ? 'on' : '');
+        const stateLabel = !d.online ? 'Offline' : (d.kind === 'motion' ? 'Sensor' : (anyOn ? 'ON' : 'OFF'));
+        const ipHint = d.ip ? ' · ' + esc(d.ip) : '';
+        return '<span class="reach-chip ' + (!d.online ? 'offline' : '') + '" title="' + esc(d.offlineReason || d.ip || d.model) + '">'
+          + '<span class="reach-dot ' + dotClass + '"></span>'
+          + '<bdi>' + esc(d.name) + '</bdi>'
+          + '<span class="reach-muted">' + stateLabel + ipHint + '</span>'
+          + '</span>';
+      }).join('');
+    }
+
+    function renderHistory() {
+      const tbody = document.getElementById('historyBody');
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = (currentData.events || []).filter((ev) => {
+        if (activeFilter === 'internal' && ev.direction !== 'internal') return false;
+        if (activeFilter === 'external' && ev.direction !== 'external') return false;
+        if (activeFilter === 'offline' && ev.ok !== false && ev.state !== 'offline' && ev.state !== 'online') return false;
+        if (!q) return true;
+        const hay = [ev.channelName, ev.deviceName, ev.actor, ev.remoteIp, ev.detail, ev.state].join(' ').toLowerCase();
+        return hay.includes(q);
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="reach-empty">No matching activity in the last 48 hours. New toggles from Apple Home, wall switches, or the eWeLink app appear here automatically.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((ev) => {
+        const st = String(ev.state || '').toLowerCase();
+        const stBadgeClass = !ev.ok || st === 'offline' || st === 'failed'
+          ? 'offline'
+          : (st === 'on' || st === 'online' || st === 'motion' ? 'on' : 'off');
+        const dirClass = ev.direction === 'external' ? 'external' : 'internal';
+        const dirText = ev.direction === 'external' ? 'External' : 'Internal';
+        const stText = ev.ok === false && st !== 'offline' && st !== 'failed' ? st.toUpperCase() + ' (FAILED)' : st.toUpperCase();
+        return '<tr>'
+          + '<td style="white-space:nowrap;">' + esc(fmtTime(ev.ts)) + '</td>'
+          + '<td><strong><bdi>' + esc(ev.channelName || ev.deviceName) + '</bdi></strong></td>'
+          + '<td><span class="reach-badge ' + stBadgeClass + '">' + esc(stText) + '</span></td>'
+          + '<td><span class="reach-badge ' + dirClass + '">' + dirText + '</span></td>'
+          + '<td><div><bdi>' + esc(ev.actor) + '</bdi></div>'
+          + (ev.detail ? '<div class="reach-muted"><bdi>' + esc(ev.detail) + '</bdi></div>' : '')
+          + '</td>'
+          + '</tr>';
+      }).join('');
+    }
+
+    async function refreshDashboard(forceRender) {
+      try {
+        const data = await window.homebridge.request('/dashboard');
+        if (!data) return;
+        const fp = JSON.stringify([data.summary, data.events?.[0]?.id, data.devices?.map((d) => [d.deviceId, d.online, d.outlets])]);
+        currentData = data;
+        document.getElementById('reachUpdated').textContent =
+          'Rolling 48-hour retention · Auto-updating live · Last check ' + new Date().toLocaleTimeString();
+
+        if (!forceRender && fp === lastFingerprint) return;
+        lastFingerprint = fp;
+
+        const s = data.summary || {};
+        document.getElementById('valOnline').textContent = String(s.onlineDevices ?? 0);
+        const offEl = document.getElementById('valOffline');
+        offEl.textContent = String(s.offlineDevices ?? 0);
+        offEl.className = 'reach-card-val' + ((s.offlineDevices || 0) > 0 ? ' offline-alert' : '');
+        document.getElementById('valInternal').textContent = String(s.internalEvents ?? 0);
+        document.getElementById('valExternal').textContent = String(s.externalEvents ?? 0);
+
+        renderDevices(data.devices || []);
+        renderHistory();
+        window.homebridge.fixScrollHeight();
+      } catch (err) {
+        document.getElementById('reachUpdated').textContent = 'Unable to load history: ' + (err?.message || err);
+      }
+    }
+
+    document.getElementById('btnRefresh').addEventListener('click', () => refreshDashboard(true));
+    document.getElementById('btnToggleSettings').addEventListener('click', () => {
+      settingsVisible = !settingsVisible;
+      if (settingsVisible) {
+        window.homebridge.showSchemaForm();
+        document.getElementById('btnToggleSettings').textContent = 'Hide Settings Form';
+      } else {
+        window.homebridge.hideSchemaForm();
+        document.getElementById('btnToggleSettings').textContent = 'Edit Plugin Settings';
+      }
+    });
+
+    document.getElementById('filterPills').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-filter]');
+      if (!btn) return;
+      activeFilter = btn.getAttribute('data-filter') || 'all';
+      for (const el of document.querySelectorAll('#filterPills .reach-pill')) {
+        el.classList.toggle('active', el === btn);
+      }
+      renderHistory();
+      window.homebridge.fixScrollHeight();
+    });
+
+    document.getElementById('searchBox').addEventListener('input', (e) => {
+      searchQuery = e.target.value || '';
+      renderHistory();
+    });
+
+    window.homebridge.addEventListener('ready', () => {
+      window.homebridge.showSchemaForm();
+      refreshDashboard(true);
+      setInterval(() => refreshDashboard(false), 4000);
+    });
+  })();
+</script>
