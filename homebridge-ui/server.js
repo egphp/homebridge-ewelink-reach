@@ -1,3 +1,4 @@
+import process from 'node:process'
 import { join } from 'node:path'
 
 import {
@@ -11,7 +12,8 @@ import {
 import { kindOf } from '../lib/kinds.js'
 import { defaultRegistryPath, loadRegistry } from '../lib/registry.js'
 
-const storagePath = process.env.HOMEBRIDGE_STORAGE_PATH || undefined
+const { env } = process
+const storagePath = env.HOMEBRIDGE_STORAGE_PATH || undefined
 
 function buildDashboardData() {
   const nowMs = Date.now()

@@ -7,12 +7,14 @@
   "footerDisplay": "Need help or manage your subscription? Visit [egphp.com/account](https://egphp.com/account/services.php). Cancellations always stay active until the end of your paid month.",
   "schema": {
     "type": "object",
+    "required": [
+      "name"
+    ],
     "properties": {
       "name": {
         "title": "Platform Name",
         "type": "string",
-        "default": "eWeLink",
-        "required": true
+        "default": "eWeLink"
       },
       "licenseKey": {
         "title": "eWeLink Reach License Key",
