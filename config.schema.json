@@ -49,6 +49,12 @@
           { "title": "China (cn-apia.coolkit.cn)", "enum": ["cn-apia.coolkit.cn"] }
         ]
       },
+      "cloudAutoReconnect": {
+        "title": "Auto-Reconnect eWeLink Cloud on Disconnect",
+        "type": "boolean",
+        "default": true,
+        "description": "Automatically reconnect to eWeLink Cloud if the session drops. Turn OFF (or click Pause Cloud above) while pairing new devices in the eWeLink mobile app so the plugin will not log you out. Local LAN control stays active."
+      },
       "ipMap": {
         "title": "Pinned Local Switch IPs (Optional)",
         "type": "object",
@@ -116,7 +122,7 @@
       "type": "fieldset",
       "title": "eWeLink Cloud Account (Optional after first sync)",
       "expandable": false,
-      "items": ["username", "password", "countryCode", "httpHost"]
+      "items": ["username", "password", "countryCode", "httpHost", "cloudAutoReconnect"]
     },
     {
       "type": "fieldset",

@@ -4,6 +4,11 @@ import process from 'node:process'
 import { join } from 'node:path'
 
 import {
+  defaultCloudControlPath,
+  readCloudControl,
+  writeCloudControl,
+} from '../lib/cloud-control.js'
+import {
   backfillFromHomebridgeLog,
   defaultHistoryPath,
   HISTORY_WINDOW_MS,
@@ -27,6 +32,7 @@ function readPublicRulesConfig(basePath) {
       autoOffDevices: Array.isArray(plat.autoOffDevices) ? plat.autoOffDevices : [],
       autoOffMinutes: Number(plat.autoOffMinutes) > 0 ? Number(plat.autoOffMinutes) : 60,
       syncDeletedDevices: plat.syncDeletedDevices !== false,
+      cloudAutoReconnect: plat.cloudAutoReconnect !== false,
     }
   } catch {
     return {
@@ -34,8 +40,76 @@ function readPublicRulesConfig(basePath) {
       autoOffDevices: [],
       autoOffMinutes: 60,
       syncDeletedDevices: true,
+      cloudAutoReconnect: true,
     }
   }
+}
+
+function buildCloudStatus(rules) {
+  const controlPath = defaultCloudControlPath(storagePath)
+  const control = readCloudControl(controlPath)
+  const now = Date.now()
+  const effectivePaused = control.paused === true && (!control.pauseUntil || control.pauseUntil > now)
+  const effectiveAutoReconnect = typeof control.autoReconnect === 'boolean'
+    ? control.autoReconnect
+    : rules.cloudAutoReconnect !== false
+  return {
+    paused: effectivePaused,
+    pausedAt: effectivePaused ? control.pausedAt : null,
+    pauseUntil: effectivePaused ? control.pauseUntil : null,
+    autoReconnect: effectiveAutoReconnect,
+    configAutoReconnect: rules.cloudAutoReconnect !== false,
+    cloudUp: effectivePaused ? false : (control.runtime ? control.runtime.cloudUp === true : null),
+    lastReason: control.runtime?.lastReason || control.reason || null,
+    updatedAt: control.runtime?.updatedAt || control.updatedAt || null,
+  }
+}
+
+function handleCloudControl(payload = {}) {
+  const controlPath = defaultCloudControlPath(storagePath)
+  const rules = readPublicRulesConfig(storagePath)
+  const now = Date.now()
+  const action = String(payload?.action || '').trim().toLowerCase()
+
+  if (action === 'pause') {
+    const mins = Number(payload?.minutes)
+    const pauseUntil = Number.isFinite(mins) && mins > 0 ? now + Math.round(mins * 60000) : null
+    writeCloudControl(controlPath, {
+      paused: true,
+      pausedAt: now,
+      pauseUntil,
+      reason: 'paused for eWeLink app pairing',
+      updatedAt: now,
+    })
+    return buildCloudStatus(rules)
+  }
+
+  if (action === 'resume') {
+    const patch = {
+      paused: false,
+      pausedAt: null,
+      pauseUntil: null,
+      reason: null,
+      resumeRequestedAt: now,
+      updatedAt: now,
+    }
+    if (payload?.enableAutoReconnect === true) {
+      patch.autoReconnect = true
+    }
+    writeCloudControl(controlPath, patch)
+    return buildCloudStatus(rules)
+  }
+
+  if (action === 'set-auto-reconnect') {
+    const enabled = payload?.enabled !== false
+    writeCloudControl(controlPath, {
+      autoReconnect: enabled,
+      updatedAt: now,
+    })
+    return buildCloudStatus(rules)
+  }
+
+  throw new Error(`Unsupported cloud-control action: ${action || 'empty'}`)
 }
 
 function buildDashboardData() {
@@ -89,6 +163,7 @@ function buildDashboardData() {
       externalEvents: externalCount,
     },
     rules,
+    cloud: buildCloudStatus(rules),
     devices: deviceRows,
     events: newestFirst,
   }
@@ -97,6 +172,7 @@ function buildDashboardData() {
 process.on('message', (request) => {
   if (!request || typeof request !== 'object' || request.action !== 'request') return
   const { requestId, path } = request
+  const body = request.body !== undefined ? request.body : request.payload
   try {
     if (path === '/dashboard' || path === '/history') {
       process.send?.({
@@ -105,6 +181,17 @@ process.on('message', (request) => {
           requestId,
           success: true,
           data: buildDashboardData(),
+        },
+      })
+      return
+    }
+    if (path === '/cloud-control') {
+      process.send?.({
+        action: 'response',
+        payload: {
+          requestId,
+          success: true,
+          data: handleCloudControl(body),
         },
       })
       return

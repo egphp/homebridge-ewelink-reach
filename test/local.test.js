@@ -11,6 +11,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { CloudLink } from '../lib/cloud.js'
+import { readCloudControl, writeCloudControl } from '../lib/cloud-control.js'
 import { openSeal, seal } from '../lib/crypto.js'
 import {
   ActivityHistory,
@@ -1941,6 +1942,245 @@ describe('Cloud deletion auto-prune & channel-precise Auto-Off timer (v1.0.6)', 
     p.apply('10022e79fa', { switches: [{ outlet: 0, switch: 'off' }] }, { transport: 'lan', senderIp: '192.168.0.9' })
     assert.equal(p.autoOffTimers.has('10022e79fa:0'), false)
     assert.equal(p.deviceById('10022e79fa').autoOffDeadlines, undefined)
+
+    p.shutdown()
+  })
+})
+
+describe('Cloud auto-reconnect toggle & Pairing Mode pause/resume', () => {
+  it('does not schedule reconnect when autoReconnect is false, and pause()/resume() control Cloud cleanly', async () => {
+    let loginCalls = 0
+    let socketClosed = 0
+    const stateEvents = []
+    class FakeWS {
+      constructor() {
+        this.readyState = 1
+        this.listeners = new Map()
+        queueMicrotask(() => this.emit('open'))
+      }
+      addEventListener(ev, fn) {
+        if (!this.listeners.has(ev)) this.listeners.set(ev, [])
+        this.listeners.get(ev).push(fn)
+      }
+      emit(ev, data) {
+        for (const fn of this.listeners.get(ev) || []) fn(data)
+      }
+      send(raw) {
+        if (raw === 'ping') return
+        const msg = JSON.parse(raw)
+        if (msg.action === 'userOnline') {
+          queueMicrotask(() => this.emit('message', { data: JSON.stringify({ error: 0, sequence: msg.sequence, config: { hbInterval: 60 } }) }))
+        }
+      }
+      close() {
+        socketClosed += 1
+        this.readyState = 3
+        this.emit('close')
+      }
+    }
+
+    const fakeFetch = async (url) => {
+      if (url.includes('/v2/user/login')) {
+        loginCalls += 1
+        return { json: async () => ({ error: 0, data: { at: 'tok1', user: { apikey: 'ak1' } } }) }
+      }
+      if (url.includes('/v2/family')) {
+        return { json: async () => ({ error: 0, data: { familyList: [{ id: 'f1' }] } }) }
+      }
+      if (url.includes('/v2/device/thing')) {
+        return { json: async () => ({ error: 0, data: { thingList: [] } }) }
+      }
+      if (url.includes('/dispatch/app')) {
+        return { json: async () => ({ domain: 'eu-pconnect3.coolkit.cc' }) }
+      }
+      throw new Error(`unexpected url ${url}`)
+    }
+
+    const cloud = new CloudLink({
+      username: 'user@example.com',
+      password: 'secret',
+      autoReconnect: false,
+      fetch: fakeFetch,
+      WebSocket: FakeWS,
+      onStateChange: (s) => stateEvents.push(s),
+    })
+
+    const ok = await cloud.start()
+    assert.equal(ok, true)
+    assert.equal(cloud.up, true)
+    assert.equal(loginCalls, 1)
+
+    // Simulate eWeLink mobile app kicking the plugin's WebSocket
+    cloud.socket.close()
+    assert.equal(cloud.up, false)
+    assert.equal(cloud.attempt, 0, 'must NOT schedule reconnect attempts when autoReconnect is false')
+    assert.equal(cloud.timer, undefined)
+
+    // Re-enable autoReconnect, reconnect via resume(), then pause()
+    cloud.setAutoReconnect(true)
+    const resumed = await cloud.resume({ reconnect: true })
+    assert.equal(resumed, true)
+    assert.equal(cloud.up, true)
+    assert.equal(loginCalls, 2)
+
+    await cloud.pause('pairing new switch')
+    assert.equal(cloud.paused, true)
+    assert.equal(cloud.up, false)
+    assert.ok(socketClosed >= 2)
+
+    // Direct connect() while paused must be a no-op (never kicks the eWeLink app)
+    const blocked = await cloud.connect()
+    assert.equal(blocked, false)
+    assert.equal(loginCalls, 2)
+
+    // Resume reconnects and syncs
+    const backUp = await cloud.resume({ reconnect: true })
+    assert.equal(backUp, true)
+    assert.equal(cloud.paused, false)
+    assert.equal(cloud.up, true)
+    assert.equal(loginCalls, 3)
+    assert.ok(stateEvents.length >= 4)
+
+    await cloud.stop()
+  })
+
+  it('Platform respects cloudAutoReconnect config and live cloud-control.json pause/resume without restart', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-cloud-ctl-'))
+    const registryPath = join(dir, 'registry.json')
+    const controlPath = join(dir, 'ewelink-reach', 'cloud-control.json')
+    writeFileSync(registryPath, JSON.stringify({ devices: [] }))
+
+    let launch
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate: (s) => `cc-${s}` },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, {
+      licenseKey: TEST_KEY,
+      cloudAutoReconnect: false,
+      autoDiscoverIps: false,
+    }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      historyPath: join(dir, 'history.json'),
+      cloudControlPath: controlPath,
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+    })
+    await launch()
+
+    let pauseCalls = 0
+    let resumeCalls = 0
+    p.cloud = {
+      up: true,
+      paused: false,
+      autoReconnect: p.effectiveCloudAutoReconnect(readCloudControl(controlPath)),
+      setAutoReconnect(v) { this.autoReconnect = v !== false },
+      pause() { pauseCalls += 1; this.paused = true; this.up = false; return Promise.resolve() },
+      resume() { resumeCalls += 1; this.paused = false; this.up = true; return Promise.resolve(true) },
+      stop() {},
+      getStatus() { return { up: this.up, paused: this.paused, autoReconnect: this.autoReconnect, hasCredentials: true, lastReason: null } },
+    }
+    assert.equal(p.cloud.autoReconnect, false, 'should honor cloudAutoReconnect: false from config')
+
+    // 1) UI writes pause to cloud-control.json -> pollCloudControl pauses live without restart
+    writeCloudControl(controlPath, { paused: true, pausedAt: Date.now(), reason: 'pairing', updatedAt: Date.now() })
+    p.lastCloudControlMtime = 0
+    p.pollCloudControl()
+    assert.equal(pauseCalls, 1)
+    assert.equal(p.cloud.paused, true)
+    assert.equal(p.history.list().some((ev) => ev.source === 'cloud_control' && ev.state === 'paused'), true)
+
+    // 2) UI writes resume + autoReconnect: true -> pollCloudControl resumes live
+    writeCloudControl(controlPath, { paused: false, autoReconnect: true, resumeRequestedAt: Date.now(), updatedAt: Date.now() })
+    p.lastCloudControlMtime = 0
+    p.pollCloudControl()
+    assert.equal(resumeCalls, 1)
+    assert.equal(p.cloud.paused, false)
+    assert.equal(p.cloud.autoReconnect, true)
+    assert.equal(p.history.list().some((ev) => ev.source === 'cloud_control' && ev.state === 'resumed'), true)
+
+    p.shutdown()
+  })
+
+  it('registers newly added eWeLink Light devices (tags.deviceIconType === 3) as Lightbulb while keeping Switches as Switch and hubs excluded', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-light-icon-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({ devices: [] }))
+
+    const registered = []
+    let launch
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate: (s) => `li-${s}` },
+        Categories: { SWITCH: 8, LIGHTBULB: 5, SENSOR: 10 },
+        Service: { Switch: 'Switch', Lightbulb: 'Lightbulb', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', SerialNumber: 'SN', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      platformAccessory: class {
+        constructor(name, id, cat) {
+          this.displayName = name
+          this.UUID = id
+          this.category = cat
+          this.context = {}
+          this.services = new Map()
+        }
+        getService(type) {
+          if (type === 'Info') return { setCharacteristic() { return this } }
+          return this.services.get(type) || null
+        }
+        addService(type) {
+          const svc = {
+            type,
+            getCharacteristic: () => ({ value: false, onGet() {}, onSet() {}, updateValue() {} }),
+          }
+          this.services.set(type, svc)
+          return svc
+        }
+      },
+      registerPlatformAccessories(_p, _pl, list) { registered.push(...list) },
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, { licenseKey: TEST_KEY, autoDiscoverIps: false }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      historyPath: join(dir, 'history.json'),
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+    })
+    await launch()
+
+    p.mergeCloud([
+      { deviceid: '10011f2441', name: 'desk', online: true, tags: { deviceIconType: 3 }, extra: { uiid: 1 }, params: { switch: 'off' } },
+      { deviceid: '1002318be8', name: 'نافورة', online: true, tags: { deviceIconType: 1 }, extra: { uiid: 1 }, params: { switch: 'off' } },
+      { deviceid: 'zb1', name: 'ZBBridge-P', online: true, extra: { uiid: 66 }, params: {} },
+    ], { authoritative: true })
+
+    assert.equal(registered.length, 2, 'hub must be excluded while desk and fountain register')
+    const deskAcc = registered.find((a) => a.displayName === 'desk')
+    const fountainAcc = registered.find((a) => a.displayName === 'نافورة')
+    assert.equal(deskAcc.category, 5, 'desk (deviceIconType=3) must register as LIGHTBULB')
+    assert.ok(deskAcc.getService('Lightbulb'), 'desk must have Lightbulb service')
+    assert.equal(fountainAcc.category, 8, 'fountain (deviceIconType=1) must register as SWITCH')
+    assert.ok(fountainAcc.getService('Switch'), 'fountain must have Switch service')
 
     p.shutdown()
   })

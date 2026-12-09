@@ -2,7 +2,7 @@
 
 ## Overview
 - **Display Name**: `eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink`
-- **npm Package**: `homebridge-ewelink-reach` (`v1.0.6`)
+- **npm Package**: `homebridge-ewelink-reach` (`v1.0.7`)
 - **Homebridge Platform Alias**: `eWeLink` (MUST NEVER CHANGE — preserves existing Apple Home pairings, rooms, scenes, and automations)
 - **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1432` (`awaiting-final-review`, 40/40 automated checks green; superseded API-created `#1426`)
 - **Public GitHub Repo**: `https://github.com/egphp/homebridge-ewelink-reach`
@@ -14,7 +14,7 @@
 
 1. **Zero Apple Home Breakage**:
    - `PLATFORM_NAME` MUST remain `'eWeLink'` and accessory UUID seeds (`${deviceId}SWX` / `${deviceId}SW${index}`) MUST remain byte-for-byte identical so existing cached accessories adopt seamlessly without re-pairing.
-   - When `this.adopting === true` (`cached.size > 0`), never auto-add unpaired cloud hubs (e.g. `ZBBridge-P`) that were excluded from the existing HomeKit cache.
+   - Non-switch cloud hubs (`uiid` `66` / `168`, e.g. `ZBBridge-P`, `kindOf(uiid) === 'hub'`) are never auto-registered as fake switches, while newly paired real switches/sensors register cleanly with their primary HAP service (`Service.Lightbulb` + `Categories.LIGHTBULB` when `tags.deviceIconType === 3`, otherwise `Service.Switch` / `Service.MotionSensor`) and `SerialNumber` attached BEFORE `registerPlatformAccessories` (never mutating existing cached Apple Home accessories).
    - Always back up Homebridge storage (`config.json`, `accessories/`, `persist/`) before live bridge migrations.
 
 2. **Offline-First LAN + Non-Blocking Cloud Fallback**:
@@ -29,6 +29,7 @@
    - `alwaysOnDevices` (e.g. `["Bathroom", "kitchen"]`) keeps critical switches permanently `ON`, snapping HomeKit back to `ON` on `onSet(false)` and auto-restoring `ON` if an external/power event reports `off`.
    - `autoOffDevices` (e.g. `["Trace living", "Trace bedroom"]`, default `autoOffMinutes = 60`) arms a channel-precise auto-off countdown (persisted across restarts in `autoOffDeadlines`) whenever the switch/channel turns `ON` from Apple Home, physical wall switch, or eWeLink Cloud, without affecting sibling channels on multi-gang relays.
    - Authoritative full-account Cloud syncs (`mergeCloud(list, { authoritative: true })` + periodic 15m `cloud.fetchDevices()`) automatically unregister and prune devices deleted from the user's eWeLink account (`syncDeletedDevices !== false`) while guarding against empty Cloud responses.
+   - **Live Cloud Pairing Mode & Auto-Reconnect Control (`lib/cloud-control.js`, `cloudAutoReconnect`)**: `CloudLink` supports `autoReconnect`, `pause()`, and `resume()`; `homebridge-ui/server.js` (reading `request.body ?? request.payload` per `homebridge-config-ui-x` IPC) writes `ewelink-reach/cloud-control.json` which `Platform.pollCloudControl()` applies every 2s without restarting Homebridge, keeping LAN active while preventing CoolKit session kicks during eWeLink mobile app device pairing.
    - On macOS hosts with VPN/`utun` interfaces, `bridge.bind` MUST be `["en1", "0.0.0.0"]` so Homebridge never advertises unreachable `utun`/`anpi` IPv6 `AAAA` records to Apple Home.
 
 3. **HAP-NodeJS Name Self-Healing**:

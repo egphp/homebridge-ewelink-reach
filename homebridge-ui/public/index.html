@@ -90,6 +90,65 @@
     box-shadow: inset 0 0 0 1px var(--blue-line);
   }
 
+  .reach-btn-warn {
+    background: var(--amber-bg);
+    color: var(--amber);
+    box-shadow: inset 0 0 0 1px var(--amber-line);
+  }
+
+  .reach-btn-success {
+    background: var(--green-bg);
+    color: var(--green);
+    box-shadow: inset 0 0 0 1px var(--green-line);
+  }
+
+  .reach-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  .reach-cloud-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 16px;
+    border-radius: var(--r-2);
+    background: var(--s1);
+    box-shadow: inset 0 0 0 1px var(--line);
+    margin-bottom: 12px;
+  }
+
+  .reach-cloud-bar.paused {
+    background: var(--amber-bg);
+    box-shadow: inset 0 0 0 1px var(--amber-line);
+  }
+
+  .reach-cloud-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 220px;
+    flex: 1;
+  }
+
+  .reach-cloud-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .reach-cloud-sub {
+    font-size: 12px;
+    color: var(--ink-2);
+    margin-top: 2px;
+  }
+
+  .reach-dot.paused {
+    background: var(--amber);
+  }
+
   .reach-banner {
     display: flex;
     align-items: center;
@@ -327,6 +386,22 @@
     </div>
   </div>
 
+  <div class="reach-cloud-bar" id="cloudBar">
+    <div class="reach-cloud-info">
+      <span class="reach-dot" id="cloudDot"></span>
+      <div>
+        <div class="reach-cloud-title" id="cloudTitle">Checking eWeLink Cloud status...</div>
+        <div class="reach-cloud-sub" id="cloudSub">Pause Cloud or disable Auto-Reconnect before opening the eWeLink mobile app to pair new devices.</div>
+      </div>
+    </div>
+    <div class="reach-actions" id="cloudActions">
+      <button type="button" class="reach-btn reach-btn-warn" id="btnPauseCloud">Pause Cloud (Pairing Mode)</button>
+      <button type="button" class="reach-btn" id="btnToggleAutoReconnect">Auto-Reconnect: ON</button>
+      <button type="button" class="reach-btn reach-btn-primary" id="btnSyncCloud">Sync Devices</button>
+      <button type="button" class="reach-btn reach-btn-success" id="btnResumeCloud" style="display:none;">Resume Cloud &amp; Sync Now</button>
+    </div>
+  </div>
+
   <div class="reach-banner" id="reachBanner">
     <span id="reachBannerText">Checking all paired switches...</span>
   </div>
@@ -513,11 +588,83 @@
       }).join('');
     }
 
+    function renderCloudBar(cloud) {
+      const c = cloud || { paused: false, autoReconnect: true, cloudUp: null };
+      const bar = document.getElementById('cloudBar');
+      const dot = document.getElementById('cloudDot');
+      const title = document.getElementById('cloudTitle');
+      const sub = document.getElementById('cloudSub');
+      const btnPause = document.getElementById('btnPauseCloud');
+      const btnAuto = document.getElementById('btnToggleAutoReconnect');
+      const btnSync = document.getElementById('btnSyncCloud');
+      const btnResume = document.getElementById('btnResumeCloud');
+
+      if (c.paused) {
+        bar.className = 'reach-cloud-bar paused';
+        dot.className = 'reach-dot paused';
+        title.textContent = 'Pairing Mode Active — Cloud Paused (LAN stays active)';
+        sub.textContent = 'Safe to open the eWeLink mobile app and pair new devices without being logged out. Click Resume when done.';
+        btnPause.style.display = 'none';
+        btnAuto.style.display = 'none';
+        btnSync.style.display = 'none';
+        btnResume.style.display = '';
+        btnResume.textContent = 'Resume Cloud & Sync Now';
+      } else if (c.cloudUp === false) {
+        bar.className = 'reach-cloud-bar' + (!c.autoReconnect ? ' paused' : '');
+        dot.className = 'reach-dot ' + (!c.autoReconnect ? 'paused' : 'offline');
+        title.textContent = c.autoReconnect
+          ? 'eWeLink Cloud Reconnecting · Auto-Reconnect ON'
+          : 'eWeLink Cloud Offline · Auto-Reconnect OFF (LAN active)';
+        sub.textContent = c.autoReconnect
+          ? 'Local LAN control stays active. Turn OFF Auto-Reconnect or Pause Cloud if you are pairing in the eWeLink app.'
+          : 'The plugin will NOT steal your eWeLink app session. Click Reconnect & Sync once your new device is added.';
+        btnPause.style.display = '';
+        btnAuto.style.display = '';
+        btnAuto.textContent = 'Auto-Reconnect: ' + (c.autoReconnect ? 'ON' : 'OFF');
+        btnSync.style.display = 'none';
+        btnResume.style.display = !c.autoReconnect ? '' : 'none';
+        btnResume.textContent = 'Reconnect & Sync Now';
+      } else {
+        bar.className = 'reach-cloud-bar';
+        dot.className = 'reach-dot ' + (c.autoReconnect ? 'on' : 'paused');
+        title.textContent = c.autoReconnect
+          ? 'eWeLink Cloud Connected · Auto-Reconnect ON'
+          : 'eWeLink Cloud Connected · Auto-Reconnect OFF';
+        sub.textContent = c.autoReconnect
+          ? 'Opening the eWeLink mobile app? Click Pause Cloud (or turn Auto-Reconnect OFF) so the plugin will not log you out.'
+          : 'Auto-reconnect is OFF — if you open the eWeLink mobile app, the plugin will stay offline until you click Resume & Sync.';
+        btnPause.style.display = '';
+        btnAuto.style.display = '';
+        btnAuto.textContent = 'Auto-Reconnect: ' + (c.autoReconnect ? 'ON' : 'OFF');
+        btnSync.style.display = '';
+        btnResume.style.display = 'none';
+      }
+    }
+
+    async function sendCloudControl(payload) {
+      const buttons = ['btnPauseCloud', 'btnToggleAutoReconnect', 'btnSyncCloud', 'btnResumeCloud']
+        .map((id) => document.getElementById(id))
+        .filter(Boolean);
+      for (const b of buttons) b.disabled = true;
+      try {
+        const nextCloud = await window.homebridge.request('/cloud-control', payload);
+        if (nextCloud) {
+          currentData.cloud = nextCloud;
+          renderCloudBar(nextCloud);
+        }
+        setTimeout(() => refreshDashboard(true), 2200);
+      } catch (err) {
+        document.getElementById('cloudSub').textContent = 'Cloud control error: ' + (err?.message || err);
+      } finally {
+        for (const b of buttons) b.disabled = false;
+      }
+    }
+
     async function refreshDashboard(forceRender) {
       try {
         const data = await window.homebridge.request('/dashboard');
         if (!data) return;
-        const fp = JSON.stringify([data.summary, data.rules, data.events?.[0]?.id, data.devices?.map((d) => [d.deviceId, d.online, d.outlets, d.autoOffDeadlines])]);
+        const fp = JSON.stringify([data.summary, data.rules, data.cloud, data.events?.[0]?.id, data.devices?.map((d) => [d.deviceId, d.online, d.outlets, d.autoOffDeadlines])]);
         currentData = data;
         document.getElementById('reachUpdated').textContent =
           'Rolling 48-hour retention · Auto-updating live · Last check ' + new Date().toLocaleTimeString();
@@ -533,6 +680,7 @@
         document.getElementById('valInternal').textContent = String(s.internalEvents ?? 0);
         document.getElementById('valExternal').textContent = String(s.externalEvents ?? 0);
 
+        renderCloudBar(data.cloud);
         renderDevices(data.devices || []);
         renderHistory();
         window.homebridge.fixScrollHeight();
@@ -540,6 +688,20 @@
         document.getElementById('reachUpdated').textContent = 'Unable to load history: ' + (err?.message || err);
       }
     }
+
+    document.getElementById('btnPauseCloud').addEventListener('click', () => {
+      sendCloudControl({ action: 'pause' });
+    });
+    document.getElementById('btnToggleAutoReconnect').addEventListener('click', () => {
+      const currentlyOn = currentData.cloud ? currentData.cloud.autoReconnect !== false : true;
+      sendCloudControl({ action: 'set-auto-reconnect', enabled: !currentlyOn });
+    });
+    document.getElementById('btnSyncCloud').addEventListener('click', () => {
+      sendCloudControl({ action: 'resume' });
+    });
+    document.getElementById('btnResumeCloud').addEventListener('click', () => {
+      sendCloudControl({ action: 'resume', enableAutoReconnect: true });
+    });
 
     document.getElementById('btnRefresh').addEventListener('click', () => refreshDashboard(true));
     document.getElementById('btnToggleSettings').addEventListener('click', () => {

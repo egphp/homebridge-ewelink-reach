@@ -2,6 +2,15 @@
 
 All notable public releases and features of **eWeLink Reach** are documented in this file.
 
+## [1.0.7] — 2026-12-09
+
+### Added
+- **Live Cloud Pairing Mode & Auto-Reconnect Control (`cloudAutoReconnect` & `homebridge-ui/`)**: Pause eWeLink Cloud or disable automatic Cloud reconnect directly from the Homebridge Custom UI (zero restart required, persisted via `ewelink-reach/cloud-control.json`) or via `cloudAutoReconnect` in `config.json` so you can open the eWeLink mobile app and pair new devices without getting kicked out, while local LAN control stays 100% active. Includes one-click **Pause Cloud (Pairing Mode)**, **Auto-Reconnect: ON/OFF**, **Sync Devices**, and **Resume Cloud & Sync Now**.
+- **Automatic eWeLink Lightbulb Type Detection (`tags.deviceIconType === 3`)**: Newly paired eWeLink switches configured as a Light inside the eWeLink app automatically register in HomeKit & Homebridge as `Service.Lightbulb` (`Categories.LIGHTBULB`), while preserving existing cached Apple Home accessories untouched.
+
+### Fixed
+- **New Device HomeKit Registration on Existing Bridges**: Scoped non-switch hub exclusion strictly to cloud hubs (`uiid` `66` / `168`, e.g. `ZBBridge-P`) in `lib/kinds.js` instead of blocking newly added switches on bridges with cached accessories, and attached the primary HAP service + `SerialNumber` prior to `registerPlatformAccessories`.
+
 ## [1.0.6] — 2026-12-09
 
 ### Added
