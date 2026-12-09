@@ -78,6 +78,29 @@
           "placeholder": "Bathroom"
         }
       },
+      "autoOffDevices": {
+        "title": "Auto-Off Switches (Turn OFF Automatically After Timer)",
+        "type": "array",
+        "description": "Device or channel names (e.g. Trace living, Trace bedroom, or Trace living@30m) that automatically turn OFF after the configured duration whenever switched ON from the wall, Apple Home, or eWeLink.",
+        "items": {
+          "type": "string",
+          "placeholder": "Trace living"
+        }
+      },
+      "autoOffMinutes": {
+        "title": "Default Auto-Off Duration (Minutes)",
+        "type": "integer",
+        "default": 60,
+        "minimum": 1,
+        "maximum": 1440,
+        "description": "Default countdown in minutes before switches listed in Auto-Off Switches automatically turn OFF (default: 60 minutes = 1 hour)."
+      },
+      "syncDeletedDevices": {
+        "title": "Auto-Remove Devices Deleted from eWeLink Account",
+        "type": "boolean",
+        "default": true,
+        "description": "Automatically unregisters HomeKit accessories and removes local registry entries when you delete a device from your eWeLink account."
+      },
       "clientNames": {
         "title": "Apple Home Device / Member Labels (Optional)",
         "type": "object",
@@ -97,10 +120,17 @@
     },
     {
       "type": "fieldset",
-      "title": "Local Network (LAN), Always-On, History Labels & Pinned IPs",
+      "title": "Smart Automation, Auto-Off Timers, Always-On & Account Sync",
+      "expandable": true,
+      "expanded": true,
+      "items": ["autoOffDevices", "autoOffMinutes", "alwaysOnDevices", "syncDeletedDevices"]
+    },
+    {
+      "type": "fieldset",
+      "title": "Local Network (LAN), History Labels & Pinned IPs",
       "expandable": true,
       "expanded": false,
-      "items": ["alwaysOnDevices", "clientNames", "autoDiscoverIps", "lanTimeoutMs", "ipMap"]
+      "items": ["clientNames", "autoDiscoverIps", "lanTimeoutMs", "ipMap"]
     }
   ]
 }

@@ -1731,3 +1731,217 @@ describe('Phantom light turn-on, BL602 TCP health-probe & timeout desync regress
     handle.platform.shutdown()
   })
 })
+
+describe('Cloud deletion auto-prune & channel-precise Auto-Off timer (v1.0.6)', () => {
+  it('automatically unregisters and removes devices deleted from eWeLink Cloud (including legacy eweDeviceId motion sensors) while guarding against empty cloud glitches', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-prune-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [
+        { deviceId: '10022e79fa', name: 'Trace living', uiid: 138, model: 'MINIR4', ip: '192.168.0.9', lanKey: 'k-trace', channels: 4, names: {}, outlets: ['off'] },
+        { deviceId: 'a480111007', name: 'Motion Sensor bathroom', uiid: 7002, model: 'ZigbeeMotion', ip: null, lanKey: 'k-mot', channels: 1, names: {}, outlets: [] },
+        { deviceId: '10011f2441', name: 'Bedroom desk', uiid: 1, model: 'BASICR2', ip: null, lanKey: 'k-desk', channels: 1, names: {}, outlets: ['on'] },
+        { deviceId: '10017b00f8', name: 'ZBBridge-P', uiid: 168, model: 'ZBBridge-P', ip: '192.168.0.174', lanKey: null, channels: 1, names: {}, outlets: [] },
+      ],
+    }))
+
+    const unregistered = []
+    const generate = (seed) => `uuid-${seed}`
+    const makeCachedAcc = (seed, displayName, context) => ({
+      UUID: generate(seed),
+      displayName,
+      context,
+      services: [],
+      getService() {
+        return {
+          setCharacteristic() { return this },
+          getCharacteristic() {
+            return { value: false, statusCode: 0, onGet() {}, onSet() {}, updateValue(v) { if (!(v instanceof Error)) this.value = v } }
+          },
+        }
+      },
+    })
+
+    let launch
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', MotionDetected: 'MotionDetected', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      registerPlatformAccessories() {},
+      unregisterPlatformAccessories(_plugin, _platform, list) {
+        unregistered.push(...list)
+      },
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, { licenseKey: TEST_KEY, autoDiscoverIps: false }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      historyPath: join(dir, 'history.json'),
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+    })
+
+    // Simulate existing cachedAccessories including legacy eweDeviceId-only motion sensor
+    p.configureAccessory(makeCachedAcc('10022e79faSWX', 'Trace living', { eweDeviceId: '10022e79fa', deviceId: '10022e79fa' }))
+    p.configureAccessory(makeCachedAcc('a480111007SWX', 'Motion Sensor bathroom', { eweDeviceId: 'a480111007' }))
+    p.configureAccessory(makeCachedAcc('10011f2441SWX', 'Bedroom desk', { eweDeviceId: '10011f2441', deviceId: '10011f2441' }))
+    await launch()
+
+    assert.equal(p.devices.length, 4)
+    assert.equal(p.cached.size, 3)
+
+    // 1) Empty cloud list (upstream outage) -> must NOT wipe active devices
+    p.mergeCloud([], { authoritative: true })
+    assert.equal(p.devices.length, 4)
+    assert.equal(unregistered.length, 0)
+
+    // 2) Authoritative cloud list with only Trace living remaining -> auto-prunes the 3 deleted devices!
+    p.mergeCloud([
+      { deviceid: '10022e79fa', name: 'Trace living', online: true, extra: { uiid: 138 }, params: { switches: [{ outlet: 0, switch: 'off' }] } },
+    ], { authoritative: true })
+
+    assert.deepEqual(p.devices.map((d) => d.deviceId), ['10022e79fa'])
+    assert.equal(p.lan.devices.has('10011f2441'), false)
+    assert.equal(p.lan.devices.has('10017b00f8'), false)
+    assert.equal(p.cached.size, 1)
+    assert.deepEqual(unregistered.map((a) => a.displayName).sort(), ['Bedroom desk', 'Motion Sensor bathroom'])
+    assert.equal(p.history.list().some((ev) => ev.source === 'cloud_deleted' && ev.deviceId === '10011f2441'), true)
+    p.shutdown()
+  })
+
+  it('auto-turns OFF Trace living and Trace bedroom after timer (whether turned ON from wall or HomeKit) without touching sibling High bedroom, and cancels on manual OFF', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-auto-off-'))
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      devices: [
+        {
+          deviceId: '10022e79fa',
+          name: 'Trace living',
+          uiid: 138,
+          model: 'MINIR4',
+          ip: '192.168.0.9',
+          lanKey: 'k-tl',
+          channels: 4,
+          names: {},
+          outlets: ['off', 'off', 'off', 'off'],
+        },
+        {
+          deviceId: '10023e66db',
+          name: 'Bedroom',
+          uiid: 126,
+          model: 'DUALR3',
+          ip: '192.168.0.171',
+          lanKey: 'k-bed',
+          channels: 2,
+          names: { '1': 'Trace bedroom', '2': 'High bedroom' },
+          outlets: ['off', 'off'],
+        },
+      ],
+    }))
+
+    const chars = new Map()
+    let launch
+    const api = {
+      user: { storagePath: () => dir },
+      hap: {
+        uuid: { generate: (s) => `ao2-${s}` },
+        Categories: { SWITCH: 8, SENSOR: 10 },
+        Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+        Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+        HapStatusError,
+        HAPStatus,
+      },
+      platformAccessory: class {
+        constructor(name, id) { this.displayName = name; this.UUID = id; this.context = {} }
+        getService(type) {
+          if (type === 'Info') return { setCharacteristic() { return this } }
+          let c = chars.get(this.UUID)
+          if (!c) {
+            c = {
+              value: false,
+              statusCode: 0,
+              onGet() {},
+              onSet() {},
+              updateValue(v) { if (!(v instanceof Error)) this.value = v },
+            }
+            chars.set(this.UUID, c)
+          }
+          return { getCharacteristic: () => c }
+        }
+      },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const log = Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+    const p = new Platform(log, {
+      licenseKey: TEST_KEY,
+      autoDiscoverIps: false,
+      autoOffDevices: ['Trace living', 'Trace bedroom'],
+      autoOffMinutes: 0.002, // 120ms for fast deterministic test; default in schema/code is 60m (1 hour)
+    }, api, {
+      registryPath,
+      licensePath: join(dir, 'lic.json'),
+      historyPath: join(dir, 'history.json'),
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      monitor: false,
+      autoOffMinWaitMs: 60,
+    })
+    await launch()
+    p.license = makeLifetimeGrant()
+
+    // Verify default fallback is 60 minutes when autoOffMinutes is not overridden
+    const savedAutoOffMins = p.config.autoOffMinutes
+    delete p.config.autoOffMinutes
+    assert.equal(p.autoOffMinutesFor(p.deviceById('10022e79fa'), 0), 60)
+    assert.equal(p.autoOffMinutesFor(p.deviceById('10023e66db'), 0), 60)
+    assert.equal(p.autoOffMinutesFor(p.deviceById('10023e66db'), 1), 0, 'High bedroom (outlet 1) must NOT match Trace bedroom auto-off')
+    p.config.autoOffMinutes = savedAutoOffMins
+
+    const lanCommands = []
+    p.lan.sendSwitch = async (id, outlet, on, cap) => {
+      assert.equal(verifyCapability(cap, id), true)
+      lanCommands.push([id, outlet, on])
+      return true
+    }
+
+    // 1) Physical wall switch turns ON Trace living + BOTH channels of Bedroom (Trace bedroom & High bedroom)
+    p.apply('10022e79fa', { switches: [{ outlet: 0, switch: 'on' }] }, { transport: 'lan', senderIp: '192.168.0.9' })
+    p.apply('10023e66db', { switches: [{ outlet: 0, switch: 'on' }, { outlet: 1, switch: 'on' }] }, { transport: 'lan', senderIp: '192.168.0.171' })
+
+    assert.equal(p.autoOffTimers.has('10022e79fa:0'), true)
+    assert.equal(p.autoOffTimers.has('10023e66db:0'), true)
+    assert.equal(p.autoOffTimers.has('10023e66db:1'), false, 'High bedroom must never get an auto-off timer')
+
+    await new Promise((r) => setTimeout(r, 240))
+
+    // Both Trace living and Trace bedroom turned OFF automatically, while High bedroom stayed ON!
+    assert.equal(lanCommands.some(([id, outlet, on]) => id === '10022e79fa' && outlet === 0 && on === false), true)
+    assert.equal(lanCommands.some(([id, outlet, on]) => id === '10023e66db' && outlet === 0 && on === false), true)
+    assert.equal(lanCommands.some(([id, outlet]) => id === '10023e66db' && outlet === 1), false, 'High bedroom must stay ON untouched')
+    assert.equal(p.deviceById('10022e79fa').outlets[0], 'off')
+    assert.equal(p.deviceById('10023e66db').outlets[0], 'off')
+    assert.equal(p.deviceById('10023e66db').outlets[1], 'on')
+    assert.equal(p.history.list().some((ev) => ev.source === 'auto_off' && ev.channelName === 'Trace bedroom'), true)
+
+    // 2) Turn Trace living ON, then manually turn OFF before timer fires -> timer & deadline cleanly cancelled!
+    lanCommands.length = 0
+    p.apply('10022e79fa', { switches: [{ outlet: 0, switch: 'on' }] }, { transport: 'lan', senderIp: '192.168.0.9' })
+    assert.equal(p.autoOffTimers.has('10022e79fa:0'), true)
+    p.apply('10022e79fa', { switches: [{ outlet: 0, switch: 'off' }] }, { transport: 'lan', senderIp: '192.168.0.9' })
+    assert.equal(p.autoOffTimers.has('10022e79fa:0'), false)
+    assert.equal(p.deviceById('10022e79fa').autoOffDeadlines, undefined)
+
+    p.shutdown()
+  })
+})

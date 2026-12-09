@@ -23,11 +23,14 @@ Standard eWeLink Homebridge plugins stop working or fail to boot when your inter
 
 - **100% Offline Local LAN Control** — Boots directly from its local device registry and communicates with your Sonoff / eWeLink switches over encrypted AES-128-CBC LAN (`port 8081`) with **zero internet dependency**.
 - **Automatic Cloud Fallback** — When your internet is online, eWeLink Reach connects to CoolKit Cloud in the background without ever blocking startup. If a switch misses on LAN (e.g., on another VLAN or away from home), commands fall back seamlessly to Cloud.
-- **Pinned Static IPs + Self-Healing Auto-Discovery** — Remembers every switch's fixed local IP so commands fire instantly with zero discovery lag. If a router reboot or DHCP lease changes a switch's IP, mDNS + background port-8081 probing automatically finds and updates the new IP.
-- **Sub-3-Second HomeKit Reliability & True Offline Sensing** — Strict 2.5s command budget and accurate HAP `SERVICE_COMMUNICATION_FAILURE` (`-70402`) reachability detection: switches stay online whenever reachable on **either** local LAN or Cloud, while physically unplugged switches immediately show `"No Response"` instead of stale `ON` states.
-- **48-Hour Internal & External Activity History UI** — Built-in Homebridge UI console (`48h` rolling retention) showing every toggle with exact origin: **Internal** (Apple Home controller IP, HomeKit pairing role, Always-On guard) vs **External** (physical wall switch, eWeLink mobile app, local LAN mDNS, motion, and online/offline events).
+- **Smart Auto-Off Timers (Per-Switch & Per-Channel)** — Configure any switch or individual multi-gang channel (balconies, terraces, hallways, water heaters, exhaust fans) to turn **OFF automatically** after a default duration (`60` minutes by default) or a custom per-switch timer (`"Water Heater@20m"`, `"Balcony@60m"`), regardless of whether it was turned `ON` from a **physical wall switch**, **Apple Home / Siri**, or the **eWeLink app** — with countdown persistence across Homebridge restarts.
+- **Always-On Critical Switch Lock** — Lock critical circuits (`alwaysOnDevices`, e.g., smart-bulb feeds, router/fridge outlets, or sensor-backed lights) permanently `ON`, snapping HomeKit back to `ON` and auto-restoring power if turned `OFF` externally.
+- **Automatic eWeLink Deleted-Device Sync** — Delete an old switch or sensor from the eWeLink mobile app and eWeLink Reach automatically unregisters its HomeKit accessory and cleans your local registry (`syncDeletedDevices: true`), with built-in protection against empty Cloud outage responses.
+- **Pinned Static IPs + Self-Healing Auto-Discovery** — Remembers every switch's fixed local IP so commands fire instantly with zero discovery lag. If a router reboot or DHCP lease changes a switch's IP, mDNS + gentle background probing automatically finds and updates the new IP without stressing embedded `BL602` / `ESP` HTTP stacks.
+- **Sub-3-Second HomeKit Reliability & True Offline Sensing** — Strict `2.5s` command budget, `AbortSignal` socket cancellation on LAN timeouts, late Cloud WS ack reconciliation, and accurate HAP `SERVICE_COMMUNICATION_FAILURE` (`-70402`) reachability detection: switches stay online whenever reachable on **either** local LAN or Cloud, while physically unplugged switches immediately show `"No Response"` instead of stale `ON` states.
+- **48-Hour Internal & External Activity History UI** — Built-in Homebridge UI console (`48h` rolling retention + `npm run history` CLI) showing every toggle with exact origin: **Internal** (Apple Home controller IP, HomeKit pairing role, Auto-Off timer, Always-On guard) vs **External** (physical wall switch, eWeLink mobile app, local LAN mDNS, motion, account sync, and online/offline events), plus live Auto-Off countdown badges.
 - **Drop-In Apple Home Migration** — Keeps the `eWeLink` platform alias and deterministic accessory UUIDs, so existing Apple Home rooms, scenes, and automations transfer automatically without re-pairing a single switch.
-- **Multi-Channel Coalescing** — Merges rapid multi-gang switch commands (`40ms` window) into a single encrypted LAN packet so ESP switches never drop concurrent toggles.
+- **Multi-Channel Isolation & Coalescing** — Emits strictly the commanded channel(s) and merges rapid multi-gang commands (`40ms` window) into a single encrypted LAN packet so untouched sibling channels are never disturbed.
 - **Offline-Verified Ed25519 Licensing** — Cryptographically signed offline grants verify locally with zero phone-home requirement during internet outages.
 
 ---
@@ -53,7 +56,7 @@ npm install -g homebridge-ewelink-reach
 
 ## Configuration
 
-Configure directly in the **Homebridge Config UI**, or add to your `config.json`:
+Configure directly in the **Homebridge Config UI** (with interactive settings + live 48-hour activity console), or add to your `config.json`:
 
 ```json
 {
@@ -64,13 +67,46 @@ Configure directly in the **Homebridge Config UI**, or add to your `config.json`
   "password": "your-ewelink-password",
   "countryCode": "+20",
   "httpHost": "eu-apia.coolkit.cc",
+  "autoOffDevices": [
+    "Balcony",
+    "Terrace Bedroom",
+    "Water Heater@20m"
+  ],
+  "autoOffMinutes": 60,
+  "alwaysOnDevices": [
+    "Bathroom",
+    "Kitchen"
+  ],
+  "syncDeletedDevices": true,
+  "clientNames": {
+    "192.168.0.152": "Owner iPhone",
+    "4DEFF3BA": "Living Room Apple TV"
+  },
   "autoDiscoverIps": true,
-  "lanTimeoutMs": 2000,
+  "lanTimeoutMs": 1500,
   "ipMap": {
     "1002318be8": "192.168.0.71"
   }
 }
 ```
+
+### Smart Automation & Account Sync Options
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `autoOffDevices` | `[]` | Switch names, individual multi-gang channel names (e.g. `"Trace bedroom"` on a `DUALR3` without affecting channel 2), or device IDs that automatically turn **OFF** after `autoOffMinutes`. Append `@<minutes>m` (e.g. `"Water Heater@20m"`) for a custom per-switch timer. Works whether turned `ON` from a physical wall switch, Apple Home, or the eWeLink app, and persists remaining countdown across Homebridge restarts. |
+| `autoOffMinutes` | `60` | Default countdown in minutes (`1–1440`) for switches listed in `autoOffDevices` (`60` = 1 hour). |
+| `alwaysOnDevices` | `[]` | Switch names or eWeLink device IDs locked permanently `ON`. Blocks accidental `OFF` commands from Apple Home scenes and auto-restores `ON` if turned off externally. |
+| `syncDeletedDevices` | `true` | Automatically unregisters cached HomeKit accessories and removes local registry entries when you delete a device from your eWeLink account (checked on startup and every 15 minutes while online). |
+| `clientNames` | `{}` | Friendly labels for the 48-hour activity log, keyed by local Apple Home controller IP or HomeKit Pairing ID prefix. |
+| `autoDiscoverIps` | `true` | Automatically discovers and heals missing or DHCP-changed switch IPs via mDNS and targeted port-8081 checks. |
+| `lanTimeoutMs` | `1500` | Maximum local LAN wait (`500–2400 ms`) before seamlessly falling back to CoolKit Cloud under HomeKit's 3-second threshold. |
+
+### Recent Highlights (`v1.0.6`)
+
+- **New — Smart Auto-Off Timers (`autoOffDevices` & `autoOffMinutes`):** Automatically turn off balconies, terraces, heaters, or hallways after 1 hour (or any custom duration per switch/channel), regardless of whether toggled from the wall, Apple Home, or eWeLink, with live countdown badges in the Homebridge UI.
+- **New — Automatic Deleted-Device Sync (`syncDeletedDevices`):** Devices deleted from your eWeLink account are automatically removed from Homebridge and Apple Home on Cloud sync and periodic 15-minute account checks.
+- **Hardened — Multi-Gang LAN Isolation & `BL602` Stability (`v1.0.5`):** Strictly isolated per-channel `/zeroconf/switches` payloads, `AbortSignal` socket cancellation on LAN timeouts, late Cloud WS ack reconciliation, and passive-first reachability sensing for `BL602` / `MINIR4` switches.
 
 ### Migrating from `homebridge-ewelink` Without Breaking Apple Home
 

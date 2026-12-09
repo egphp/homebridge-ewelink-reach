@@ -2,7 +2,7 @@
 
 ## Overview
 - **Display Name**: `eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink`
-- **npm Package**: `homebridge-ewelink-reach` (`v1.0.5`)
+- **npm Package**: `homebridge-ewelink-reach` (`v1.0.6`)
 - **Homebridge Platform Alias**: `eWeLink` (MUST NEVER CHANGE — preserves existing Apple Home pairings, rooms, scenes, and automations)
 - **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1432` (`awaiting-final-review`, 40/40 automated checks green; superseded API-created `#1426`)
 - **Public GitHub Repo**: `https://github.com/egphp/homebridge-ewelink-reach`
@@ -27,6 +27,8 @@
    - `setChar()` MUST call `characteristic.updateValue(value)` whenever `characteristic.statusCode` is non-zero (even if `characteristic.value === value`), and `bindSwitch()` / `bindMotion()` MUST register `onGet` that throws `HapStatusError(SERVICE_COMMUNICATION_FAILURE)` (`-70402`) when `!isDeviceReachable(device)` (offline on BOTH LAN and Cloud, e.g. unplugged `Bedroom desk`) while returning boolean state when reachable on either LAN or Cloud.
    - `ActivityHistory` (`lib/history.js` → `ewelink-reach/history.json`) records a rolling **48-hour** activity log distinguishing **Internal** Apple Home commands (`HAPConnection.remoteAddress` + `pairingId` + `admin`/`member_or_hub` role + Always-On guard) from **External** state changes (`Physical Wall Switch` `userAgent=device`, `eWeLink App` `userAgent=app`, local `LAN mDNS`, motion, and online/offline transitions), exposed via `homebridge-ui/` (`customUi: true`) and `npm run history`.
    - `alwaysOnDevices` (e.g. `["Bathroom", "kitchen"]`) keeps critical switches permanently `ON`, snapping HomeKit back to `ON` on `onSet(false)` and auto-restoring `ON` if an external/power event reports `off`.
+   - `autoOffDevices` (e.g. `["Trace living", "Trace bedroom"]`, default `autoOffMinutes = 60`) arms a channel-precise auto-off countdown (persisted across restarts in `autoOffDeadlines`) whenever the switch/channel turns `ON` from Apple Home, physical wall switch, or eWeLink Cloud, without affecting sibling channels on multi-gang relays.
+   - Authoritative full-account Cloud syncs (`mergeCloud(list, { authoritative: true })` + periodic 15m `cloud.fetchDevices()`) automatically unregister and prune devices deleted from the user's eWeLink account (`syncDeletedDevices !== false`) while guarding against empty Cloud responses.
    - On macOS hosts with VPN/`utun` interfaces, `bridge.bind` MUST be `["en1", "0.0.0.0"]` so Homebridge never advertises unreachable `utun`/`anpi` IPv6 `AAAA` records to Apple Home.
 
 3. **HAP-NodeJS Name Self-Healing**:

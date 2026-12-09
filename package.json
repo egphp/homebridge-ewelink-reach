@@ -3,7 +3,7 @@
   "displayName": "eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink",
   "alias": "eWeLink",
   "type": "module",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Zero-outage Homebridge plugin for eWeLink & Sonoff switches. Instant offline LAN control when internet drops, automatic cloud fallback when online, pinned static IPs with auto-discovery, and seamless drop-in Apple Home migration.",
   "author": "EGPHP <m@egphp.com> (https://egphp.com)",
   "license": "MIT",
@@ -14,6 +14,7 @@
     "assets/",
     "config.schema.json",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "homepage": "https://github.com/egphp/homebridge-ewelink-reach#readme",

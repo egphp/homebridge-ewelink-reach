@@ -357,6 +357,7 @@
       <button type="button" class="reach-pill active" data-filter="all">All (48h)</button>
       <button type="button" class="reach-pill" data-filter="internal">Internal · Apple Home</button>
       <button type="button" class="reach-pill" data-filter="external">External · Wall / eWeLink</button>
+      <button type="button" class="reach-pill" data-filter="automation">Auto-Off &amp; Guards</button>
       <button type="button" class="reach-pill" data-filter="offline">Offline &amp; Failures</button>
     </div>
     <input type="search" class="reach-search" id="searchBox" placeholder="Filter by switch or IP..." />
@@ -425,16 +426,51 @@
         bannerText.textContent = 'All ' + devices.length + ' switches are online and responsive.';
       }
 
+      const rules = currentData.rules || {};
+      const alwaysOnSet = new Set((rules.alwaysOnDevices || []).map((x) => String(x || '').trim().toLowerCase()).filter(Boolean));
+      const defaultAutoMins = Number(rules.autoOffMinutes) > 0 ? Number(rules.autoOffMinutes) : 60;
+      const autoOffEntries = (rules.autoOffDevices || []).map((entry) => {
+        if (typeof entry === 'string') {
+          const m = entry.trim().match(/^(.+?)@(\d+(?:\.\d+)?)m?$/i);
+          return m ? { target: m[1].trim().toLowerCase(), mins: Number(m[2]) } : { target: entry.trim().toLowerCase(), mins: defaultAutoMins };
+        }
+        if (entry && typeof entry === 'object') {
+          const raw = String(entry.device || entry.name || entry.id || '').trim().toLowerCase();
+          return { target: raw, mins: Number(entry.minutes) > 0 ? Number(entry.minutes) : defaultAutoMins };
+        }
+        return { target: '', mins: defaultAutoMins };
+      }).filter((r) => Boolean(r.target));
+
+      const nowMs = Date.now();
       const sorted = [...devices].sort((a, b) => (a.online === b.online ? a.name.localeCompare(b.name) : (a.online ? 1 : -1)));
       strip.innerHTML = sorted.map((d) => {
         const anyOn = Array.isArray(d.outlets) && d.outlets.some((o) => o === 'on');
         const dotClass = !d.online ? 'offline' : (anyOn ? 'on' : '');
         const stateLabel = !d.online ? 'Offline' : (d.kind === 'motion' ? 'Sensor' : (anyOn ? 'ON' : 'OFF'));
         const ipHint = d.ip ? ' · ' + esc(d.ip) : '';
+        const lowerName = String(d.name || '').trim().toLowerCase();
+        const lowerId = String(d.deviceId || '').trim().toLowerCase();
+        const isAlways = alwaysOnSet.has(lowerName) || alwaysOnSet.has(lowerId);
+        const chNames = Object.values(d.names || {}).map((n) => String(n || '').trim().toLowerCase());
+        const matchedAuto = !isAlways && autoOffEntries.find((r) => r.target === lowerName || r.target === lowerId || chNames.includes(r.target));
+
+        let ruleHint = '';
+        if (isAlways) {
+          ruleHint = ' · Always-On';
+        } else if (matchedAuto) {
+          const deadlines = d.autoOffDeadlines ? Object.values(d.autoOffDeadlines).map(Number).filter((v) => v > nowMs) : [];
+          if (deadlines.length > 0 && anyOn) {
+            const leftMin = Math.max(1, Math.ceil((Math.min(...deadlines) - nowMs) / 60000));
+            ruleHint = ' · Auto-Off in ' + leftMin + 'm';
+          } else {
+            ruleHint = ' · Auto-Off ' + matchedAuto.mins + 'm';
+          }
+        }
+
         return '<span class="reach-chip ' + (!d.online ? 'offline' : '') + '" title="' + esc(d.offlineReason || d.ip || d.model) + '">'
           + '<span class="reach-dot ' + dotClass + '"></span>'
           + '<bdi>' + esc(d.name) + '</bdi>'
-          + '<span class="reach-muted">' + stateLabel + ipHint + '</span>'
+          + '<span class="reach-muted">' + stateLabel + ipHint + esc(ruleHint) + '</span>'
           + '</span>';
       }).join('');
     }
@@ -445,6 +481,7 @@
       const filtered = (currentData.events || []).filter((ev) => {
         if (activeFilter === 'internal' && ev.direction !== 'internal') return false;
         if (activeFilter === 'external' && ev.direction !== 'external') return false;
+        if (activeFilter === 'automation' && ev.source !== 'auto_off' && ev.source !== 'always_on' && ev.source !== 'always_on_guard' && ev.source !== 'cloud_deleted') return false;
         if (activeFilter === 'offline' && ev.ok !== false && ev.state !== 'offline' && ev.state !== 'online') return false;
         if (!q) return true;
         const hay = [ev.channelName, ev.deviceName, ev.actor, ev.remoteIp, ev.detail, ev.state].join(' ').toLowerCase();
@@ -480,7 +517,7 @@
       try {
         const data = await window.homebridge.request('/dashboard');
         if (!data) return;
-        const fp = JSON.stringify([data.summary, data.events?.[0]?.id, data.devices?.map((d) => [d.deviceId, d.online, d.outlets])]);
+        const fp = JSON.stringify([data.summary, data.rules, data.events?.[0]?.id, data.devices?.map((d) => [d.deviceId, d.online, d.outlets, d.autoOffDeadlines])]);
         currentData = data;
         document.getElementById('reachUpdated').textContent =
           'Rolling 48-hour retention · Auto-updating live · Last check ' + new Date().toLocaleTimeString();

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import process from 'node:process'
 import { join } from 'node:path'
 
@@ -15,10 +17,32 @@ import { defaultRegistryPath, loadRegistry } from '../lib/registry.js'
 const { env } = process
 const storagePath = env.HOMEBRIDGE_STORAGE_PATH || undefined
 
+function readPublicRulesConfig(basePath) {
+  try {
+    const cfgPath = join(basePath || join(homedir(), '.homebridge'), 'config.json')
+    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'))
+    const plat = (cfg?.platforms || []).find((p) => p?.platform === 'eWeLink') || {}
+    return {
+      alwaysOnDevices: Array.isArray(plat.alwaysOnDevices) ? plat.alwaysOnDevices : [],
+      autoOffDevices: Array.isArray(plat.autoOffDevices) ? plat.autoOffDevices : [],
+      autoOffMinutes: Number(plat.autoOffMinutes) > 0 ? Number(plat.autoOffMinutes) : 60,
+      syncDeletedDevices: plat.syncDeletedDevices !== false,
+    }
+  } catch {
+    return {
+      alwaysOnDevices: [],
+      autoOffDevices: [],
+      autoOffMinutes: 60,
+      syncDeletedDevices: true,
+    }
+  }
+}
+
 function buildDashboardData() {
   const nowMs = Date.now()
   const registryPath = defaultRegistryPath(storagePath)
   const historyPath = defaultHistoryPath(storagePath)
+  const rules = readPublicRulesConfig(storagePath)
   const devices = loadRegistry(registryPath).filter((d) => d && d.uiid !== 168 && d.uiid !== 66)
 
   let events = loadHistory(historyPath, nowMs, HISTORY_WINDOW_MS)
@@ -43,6 +67,8 @@ function buildDashboardData() {
     lastSeenAt: d.lastSeenAt || null,
     outlets: Array.isArray(d.outlets) ? d.outlets : [],
     channels: d.channels || 1,
+    names: d.names && typeof d.names === 'object' ? d.names : {},
+    autoOffDeadlines: d.autoOffDeadlines && typeof d.autoOffDeadlines === 'object' ? d.autoOffDeadlines : null,
   }))
 
   const newestFirst = [...events].sort((a, b) => b.ts - a.ts)
@@ -62,6 +88,7 @@ function buildDashboardData() {
       internalEvents: internalCount,
       externalEvents: externalCount,
     },
+    rules,
     devices: deviceRows,
     events: newestFirst,
   }
