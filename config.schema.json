@@ -107,6 +107,36 @@
         "default": true,
         "description": "Automatically unregisters HomeKit accessories and removes local registry entries when you delete a device from your eWeLink account."
       },
+      "frigateUrl": {
+        "title": "Frigate Local URL (Optional)",
+        "type": "string",
+        "default": "http://127.0.0.1:5040",
+        "description": "Local Frigate server URL for real-time WebSocket motion-triggered lighting rules."
+      },
+      "frigateMotionRules": {
+        "title": "Frigate Motion Lighting Rules (Optional)",
+        "type": "array",
+        "description": "Instant LAN lighting rules triggered by local Frigate camera motion with sliding auto-off timers and optional Apple TV presence guard.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "camera": { "type": "string", "title": "Frigate Camera Name (e.g. tenda_cam2)" },
+            "devices": { "type": "array", "title": "Target Switch Names", "items": { "type": "string" } },
+            "timeoutMinutes": { "type": "number", "title": "Auto-Off Timeout (Minutes)", "default": 60 },
+            "tvGuard": {
+              "type": "object",
+              "title": "TV Presence Guard (Optional)",
+              "properties": {
+                "host": { "type": "string", "title": "Apple TV IP" },
+                "name": { "type": "string", "title": "TV Label" },
+                "credentialsFile": { "type": "string", "title": "pyatv Companion Credentials JSON Path" },
+                "pingHost": { "type": "string", "title": "Smart TV Screen IP (Optional)" },
+                "pingPort": { "type": "integer", "title": "Smart TV Screen Port (Optional)" }
+              }
+            }
+          }
+        }
+      },
       "clientNames": {
         "title": "Apple Home Device / Member Labels (Optional)",
         "type": "object",

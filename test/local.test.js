@@ -22,6 +22,7 @@ import {
   loadHistory,
 } from '../lib/history.js'
 import { LanControl, switchesPayload } from '../lib/lan.js'
+import { FrigateMotionController } from '../lib/motion-automation.js'
 import {
   authorizeCommand,
   canonicalGrant,
@@ -2183,5 +2184,45 @@ describe('Cloud auto-reconnect toggle & Pairing Mode pause/resume', () => {
     assert.ok(fountainAcc.getService('Switch'), 'fountain must have Switch service')
 
     p.shutdown()
+  })
+})
+
+describe('Frigate real-time motion lighting & Apple TV presence guard', () => {
+  it('triggers instantly on motion, extends sliding timer on repeat motion, holds ON while TV is ON, and turns OFF when idle & TV OFF', async () => {
+    const triggers = []
+    const expires = []
+    let tvIsOn = true
+
+    const ctl = new FrigateMotionController({
+      rules: [
+        { camera: 'tenda_cam2', devices: ['kitchen'], timeoutMinutes: 0.002 }, // 120ms
+        { camera: 'tenda_cam4', devices: ['Reception left', 'Reception right'], timeoutMinutes: 0.002, tvGuard: { host: '192.168.0.132' } },
+      ],
+      checkTv: async () => tvIsOn,
+      onTrigger: async (rule, meta) => { triggers.push([meta.camera, rule.devices]) },
+      onExpire: async (rule, meta) => { expires.push([meta.camera, rule.devices]) },
+    })
+
+    // 1) Kitchen motion triggers immediately and re-extends on second motion
+    ctl.handleWsMessage({ topic: 'tenda_cam2/motion', payload: 'ON' })
+    ctl.handleWsMessage({ topic: 'tenda_cam2/motion', payload: 'OFF' })
+    assert.equal(triggers.length, 1)
+    assert.deepEqual(triggers[0], ['tenda_cam2', ['kitchen']])
+
+    // 2) Reception motion triggers immediately; TV is ON so it must NOT turn off at 120ms!
+    ctl.handleWsMessage({ topic: 'tenda_cam4/motion', payload: 'ON' })
+    ctl.handleWsMessage({ topic: 'tenda_cam4/motion', payload: 'OFF' })
+    assert.equal(triggers.length, 2)
+
+    await new Promise((r) => setTimeout(r, 170))
+    assert.equal(expires.some(([cam]) => cam === 'tenda_cam2'), true, 'kitchen should auto-off after idle timeout')
+    assert.equal(expires.some(([cam]) => cam === 'tenda_cam4'), false, 'reception must stay ON while TV is ON')
+
+    // 3) TV turns OFF -> reception turns OFF after the next idle window
+    tvIsOn = false
+    await new Promise((r) => setTimeout(r, 170))
+    assert.equal(expires.some(([cam]) => cam === 'tenda_cam4'), true, 'reception must auto-off once TV is OFF and idle')
+
+    ctl.stop()
   })
 })
