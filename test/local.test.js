@@ -1237,8 +1237,9 @@ describe('Apple Home recovery, Cloud budget & Always-On switches', () => {
     const deskChar = chars.get(generate('10011f2441SWX'))
     const leftChar = chars.get(generate('10022e937dSWX'))
 
-    // 1) Bedroom desk is offline on BOTH Cloud & LAN -> statusCode = -70402, value = false, onGet throws -70402!
-    assert.equal(deskChar.value, false)
+    // 1) Bedroom desk is offline on BOTH Cloud & LAN -> statusCode = -70402 and onGet throws -70402.
+    //    The cached value is the last known state: it is never overwritten with a fake `false` (OFF).
+    assert.equal(deskChar.value, true)
     assert.equal(deskChar.statusCode, -70402)
     assert.throws(() => deskChar.getHandler(), assertCommunicationFailure)
 

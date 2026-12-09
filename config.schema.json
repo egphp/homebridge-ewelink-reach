@@ -107,6 +107,18 @@
         "default": true,
         "description": "Automatically unregisters HomeKit accessories and removes local registry entries when you delete a device from your eWeLink account."
       },
+      "allowEmptyCloudPrune": {
+        "title": "Allow Pruning When eWeLink Returns an Empty Device List",
+        "type": "boolean",
+        "default": false,
+        "description": "Off by default: an empty device list from eWeLink Cloud is treated as a glitch and never removes accessories. Turn on ONLY if you really deleted every device from your eWeLink account and want the matching HomeKit accessories removed (requires Auto-Remove Devices Deleted from eWeLink Account)."
+      },
+      "frigateInternalKey": {
+        "title": "Frigate Internal API Key (Optional)",
+        "type": "string",
+        "description": "Secret sent as the x-frigate-internal-key header on the Frigate WebSocket. Leave empty to read secret_key from ~/.frigate-gateway/devices.json instead.",
+        "x-schema-form": { "type": "password" }
+      },
       "frigateUrl": {
         "title": "Frigate Local URL (Optional)",
         "type": "string",
@@ -159,7 +171,14 @@
       "title": "Smart Automation, Auto-Off Timers, Always-On & Account Sync",
       "expandable": true,
       "expanded": true,
-      "items": ["autoOffDevices", "autoOffMinutes", "alwaysOnDevices", "syncDeletedDevices"]
+      "items": ["autoOffDevices", "autoOffMinutes", "alwaysOnDevices", "syncDeletedDevices", "allowEmptyCloudPrune"]
+    },
+    {
+      "type": "fieldset",
+      "title": "Frigate Motion Lighting (Optional)",
+      "expandable": true,
+      "expanded": false,
+      "items": ["frigateUrl", "frigateInternalKey", "frigateMotionRules"]
     },
     {
       "type": "fieldset",

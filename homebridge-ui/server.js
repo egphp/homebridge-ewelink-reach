@@ -5,7 +5,9 @@ import { join } from 'node:path'
 
 import {
   defaultCloudControlPath,
+  defaultCloudStatusPath,
   readCloudControl,
+  readCloudStatus,
   writeCloudControl,
 } from '../lib/cloud-control.js'
 import {
@@ -48,6 +50,9 @@ function readPublicRulesConfig(basePath) {
 function buildCloudStatus(rules) {
   const controlPath = defaultCloudControlPath(storagePath)
   const control = readCloudControl(controlPath)
+  // Runtime status comes from the plugin's own file (no write race with this UI);
+  // older plugin versions still keep it inside cloud-control.json.
+  const runtime = readCloudStatus(defaultCloudStatusPath(storagePath)) || control.runtime
   const now = Date.now()
   const effectivePaused = control.paused === true && (!control.pauseUntil || control.pauseUntil > now)
   const effectiveAutoReconnect = typeof control.autoReconnect === 'boolean'
@@ -59,9 +64,9 @@ function buildCloudStatus(rules) {
     pauseUntil: effectivePaused ? control.pauseUntil : null,
     autoReconnect: effectiveAutoReconnect,
     configAutoReconnect: rules.cloudAutoReconnect !== false,
-    cloudUp: effectivePaused ? false : (control.runtime ? control.runtime.cloudUp === true : null),
-    lastReason: control.runtime?.lastReason || control.reason || null,
-    updatedAt: control.runtime?.updatedAt || control.updatedAt || null,
+    cloudUp: effectivePaused ? false : (runtime ? runtime.cloudUp === true : null),
+    lastReason: runtime?.lastReason || control.reason || null,
+    updatedAt: runtime?.updatedAt || control.updatedAt || null,
   }
 }
 

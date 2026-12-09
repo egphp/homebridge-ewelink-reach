@@ -1,0 +1,857 @@
+import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
+import http from 'node:http'
+import { createRequire } from 'node:module'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { CloudLink } from '../lib/cloud.js'
+import { readCloudControl, readCloudStatus, writeCloudControl } from '../lib/cloud-control.js'
+import { LanControl } from '../lib/lan.js'
+import {
+  canonicalGrant,
+  keyHashOf,
+  persistBridgeId,
+  purgeLicenseEnvelope,
+  readLicenseEnvelope,
+  readPersistedBridgeId,
+  saveLicenseEnvelope,
+  syncLicense,
+} from '../lib/license.js'
+import { FrigateMotionController } from '../lib/motion-automation.js'
+import Platform from '../lib/platform.js'
+import { loadRegistry } from '../lib/registry.js'
+
+const { HapStatusError, HAPStatus } = createRequire('/usr/local/lib/node_modules/homebridge/package.json')('@homebridge/hap-nodejs')
+
+const { publicKey: testPubKey, privateKey: testPrivKey } = generateKeyPairSync('ed25519')
+const TEST_PUB_PEM = testPubKey.export({ type: 'spki', format: 'pem' })
+const TEST_KEY = 'REACH-PRO-1234-5678-ABCD-EF01'
+const TEST_BRIDGE_ID = 'HB-A1B2C3D4E5F6010203040506'
+const DAY = 86400 * 1000
+
+function signGrant({ bridgeId = TEST_BRIDGE_ID, issuedAt = new Date(), offlineDays = 14 } = {}) {
+  const grant = {
+    v: 3,
+    bridgeId,
+    keyHash: keyHashOf(TEST_KEY),
+    plan: 'monthly',
+    lifetime: false,
+    paidUntil: new Date(issuedAt.getTime() + 30 * DAY).toISOString(),
+    offlineUntil: new Date(issuedAt.getTime() + offlineDays * DAY).toISOString(),
+    cancelAtPeriodEnd: false,
+    issuedAt: issuedAt.toISOString(),
+  }
+  const sig = cryptoSign(null, Buffer.from(canonicalGrant(grant), 'utf8'), testPrivKey).toString('base64url')
+  return { ...grant, sig }
+}
+
+const quietLog = () => Object.assign(() => {}, { info() {}, warn() {}, error() {} })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function assertCommunicationFailure(error) {
+  assert.equal(error instanceof HapStatusError, true)
+  assert.equal(error.hapStatus, -70402)
+  return true
+}
+
+// Full Platform + fake HAP characteristics. `chars` is keyed by accessory UUID.
+async function makeHarness({ devices, config = {}, runtime = {}, prepare = null }) {
+  const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-'))
+  if (prepare) prepare(dir)
+  const registryPath = join(dir, 'registry.json')
+  writeFileSync(registryPath, JSON.stringify({ devices }))
+  const chars = new Map()
+  const generate = (seed) => `pf-${seed}`
+  let launch
+  const api = {
+    user: { storagePath: () => dir },
+    hap: {
+      uuid: { generate },
+      Categories: { SWITCH: 8, SENSOR: 10 },
+      Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' },
+      Characteristic: { On: 'On', Manufacturer: 'Mfr', Model: 'Model', FirmwareRevision: 'FW' },
+      HapStatusError,
+      HAPStatus,
+    },
+    platformAccessory: class {
+      constructor(name, id) {
+        this.displayName = name
+        this.UUID = id
+        this.context = {}
+      }
+      getService(type) {
+        if (type === 'Info') return { setCharacteristic() { return this } }
+        let c = chars.get(this.UUID)
+        if (!c) {
+          c = {
+            value: false,
+            statusCode: 0,
+            onGet(fn) { this.getHandler = fn },
+            onSet(fn) { this.setHandler = fn },
+            updateValue(v) {
+              if (v instanceof Error) this.statusCode = v.hapStatus || -70402
+              else { this.value = v; this.statusCode = 0 }
+            },
+          }
+          chars.set(this.UUID, c)
+        }
+        return { getCharacteristic: () => c }
+      }
+    },
+    registerPlatformAccessories() {},
+    unregisterPlatformAccessories() {},
+    on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+  }
+  const p = new Platform(quietLog(), { licenseKey: TEST_KEY, autoDiscoverIps: false, ...config }, api, {
+    registryPath,
+    licensePath: join(dir, 'lic.json'),
+    historyPath: join(dir, 'history.json'),
+    backfillLogPath: null,
+    publicKeyPem: TEST_PUB_PEM,
+    bridgeId: TEST_BRIDGE_ID,
+    monitor: false,
+    ...runtime,
+  })
+  await launch()
+  return { p, chars, dir, registryPath, generate }
+}
+
+const plainDevice = (extra = {}) => ({
+  deviceId: 'dev-1',
+  name: 'Desk',
+  uiid: 1,
+  model: 'BASIC',
+  ip: null,
+  lanKey: 'k',
+  channels: 1,
+  names: {},
+  outlets: ['on'],
+  ...extra,
+})
+
+// A Platform wired like test/local.test.js `commandHarness` (no HAP chars) with a valid grant.
+function commandHarness({ cloudUp, lan, cloud }) {
+  const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-cmd-'))
+  const platform = new Platform(() => {}, null, null, {
+    licensePath: join(dir, 'license.json'),
+    registryPath: join(dir, 'registry.json'),
+    publicKeyPem: TEST_PUB_PEM,
+    bridgeId: TEST_BRIDGE_ID,
+  })
+  platform.api = { hap: { HapStatusError, HAPStatus } }
+  platform.license = signGrant()
+  platform.highWaterMs = 0
+  platform.config = { licenseKey: TEST_KEY, autoDiscoverIps: false }
+  platform.lan = { sendSwitch: lan, sendAll: lan, reprobeDevice() {}, hasAddress: () => false, remember() {} }
+  platform.cloud = { up: cloudUp, updateDevice: cloud }
+  platform.log = quietLog()
+  return { platform, dir }
+}
+
+describe('Fix 1: offline handling', () => {
+  it('marks No Response (-70402) without overwriting the last known value with a fake OFF, and recovers on reconnect', async () => {
+    const { p, chars, generate } = await makeHarness({ devices: [plainDevice()] })
+    const char = chars.get(generate('dev-1SWX'))
+    char.value = true // lamp is physically ON
+    const device = p.deviceById('dev-1')
+
+    p.setDeviceOnline(device, false, { source: 'test' })
+    assert.equal(char.statusCode, -70402)
+    assert.equal(char.value, true, 'must not rewrite a lit lamp as OFF')
+    assert.throws(() => char.getHandler(), assertCommunicationFailure)
+
+    p.setDeviceOnline(device, true, { source: 'test' })
+    assert.equal(char.statusCode, 0, 'restoreDeviceOnlineInHap must clear the error status')
+    assert.equal(char.getHandler(), true)
+    p.shutdown()
+  })
+
+  it('does not mark a device offline after ONE failed command (cloud down), only after two consecutive ones', async () => {
+    const { platform } = commandHarness({
+      cloudUp: false,
+      lan: async () => { throw new Error('ECONNRESET') },
+      cloud: async () => { throw new Error('unused') },
+    })
+    const device = { deviceId: 'd1', name: 'Door', uiid: 1, channels: 1, ip: '10.0.0.5', outlets: ['off'] }
+    platform.lan.hasAddress = () => true
+    await assert.rejects(() => platform.command(device, 'single', true), assertCommunicationFailure)
+    assert.notEqual(device.online, false, 'one failure is not an outage')
+    await assert.rejects(() => platform.command(device, 'single', true), assertCommunicationFailure)
+    assert.equal(device.online, false, 'second consecutive failure marks it offline')
+  })
+
+  it('a LAN-only device (cloud offline) stays reachable after one failed command', async () => {
+    const { platform } = commandHarness({
+      cloudUp: false,
+      lan: async () => { throw new Error('ECONNRESET') },
+      cloud: async () => {},
+    })
+    platform.lan.hasAddress = () => true
+    const device = { deviceId: 'd9', name: 'Left', uiid: 1, channels: 1, ip: '10.0.0.7', outlets: ['on'], cloudOnline: false, lanOnline: true }
+    await assert.rejects(() => platform.command(device, 'single', true), assertCommunicationFailure)
+    assert.equal(platform.isDeviceReachable(device), true, 'one miss must not flip lanOnline')
+    assert.equal(device.lanOnline, true)
+  })
+
+  it('a success between failures resets the counter', async () => {
+    let fail = true
+    const { platform } = commandHarness({
+      cloudUp: false,
+      lan: async () => {
+        if (fail) throw new Error('ECONNRESET')
+        return true
+      },
+      cloud: async () => {},
+    })
+    platform.lan.hasAddress = () => true
+    const device = { deviceId: 'd1', name: 'Door', uiid: 1, channels: 1, ip: '10.0.0.5', outlets: ['off'] }
+    await assert.rejects(() => platform.command(device, 'single', true), assertCommunicationFailure)
+    fail = false
+    await platform.command(device, 'single', true)
+    fail = true
+    await assert.rejects(() => platform.command(device, 'single', true), assertCommunicationFailure)
+    assert.notEqual(device.online, false)
+  })
+
+  it('a device with no known LAN IP is not marked offline by a single non-503 cloud error', async () => {
+    const { platform } = commandHarness({
+      cloudUp: true,
+      lan: async () => true,
+      cloud: async () => { throw new Error('boom') },
+    })
+    const device = { deviceId: 'd2', name: 'Fan', uiid: 1, channels: 1, ip: null, outlets: ['off'] }
+    await assert.rejects(() => platform.command(device, 'single', true), assertCommunicationFailure)
+    assert.notEqual(device.online, false)
+    assert.notEqual(device.cloudOnline, false)
+  })
+
+  it('a cloud 503 marks offline only on the second consecutive failure', async () => {
+    const { platform } = commandHarness({
+      cloudUp: true,
+      lan: async () => true,
+      cloud: async () => { throw new Error('HTTP 503') },
+    })
+    const device = { deviceId: 'd3', name: 'Fan', uiid: 1, channels: 1, ip: null, outlets: ['off'] }
+    await assert.rejects(() => platform.command(device, 'single', true), assertCommunicationFailure)
+    assert.notEqual(device.online, false)
+    await assert.rejects(() => platform.command(device, 'single', true), assertCommunicationFailure)
+    assert.equal(device.online, false)
+  })
+})
+
+describe('Fix 2: license purge policy', () => {
+  function licensePlatform(dir, fetchImpl) {
+    const p = new Platform(quietLog(), { licenseKey: TEST_KEY }, { on() {}, hap: { HapStatusError, HAPStatus } }, {
+      licensePath: join(dir, 'license.json'),
+      registryPath: join(dir, 'registry.json'),
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      fetchImpl,
+    })
+    return p
+  }
+  const bare = (status) => async () => ({ ok: false, status, json: async () => { throw new Error('not json') } })
+
+  it('a bare 401/403 keeps the offline lease; a second one closer than 30 min is ignored; one 30+ min later purges', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-lic-'))
+    const grant = signGrant()
+    saveLicenseEnvelope(join(dir, 'license.json'), grant)
+    const p = licensePlatform(dir, bare(403))
+    let t = Date.now()
+    p.now = () => t
+    p.license = grant
+    await p.refreshLicense()
+    assert.notEqual(p.license, null, 'first bare 403 is transient')
+    assert.notEqual(readLicenseEnvelope(join(dir, 'license.json')).grant, null)
+
+    t += 5_000 // the boot double-refresh case: seconds apart
+    await p.refreshLicense()
+    t += 29 * 60 * 1000
+    await p.refreshLicense()
+    assert.notEqual(p.license, null, 'rejections inside 30 min of the first counted one are ignored')
+    assert.notEqual(readLicenseEnvelope(join(dir, 'license.json')).grant, null)
+
+    t += 2 * 60 * 1000 // now 31 min after the first counted rejection
+    await p.refreshLicense()
+    assert.equal(p.license, null, 'second counted bare 403 purges')
+    assert.equal(readLicenseEnvelope(join(dir, 'license.json')).grant, null)
+  })
+
+  it('the cloud-up hook skips a refresh when one completed in the last 60 s', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-lic-'))
+    let fetches = 0
+    const p = licensePlatform(dir, async () => {
+      fetches += 1
+      return { ok: false, status: 403, json: async () => { throw new Error('not json') } }
+    })
+    p.license = signGrant()
+    await p.refreshLicense() // the boot refresh
+    assert.equal(fetches, 1)
+    assert.equal(p.refreshLicenseAfterCloudUp(), false)
+    await sleep(10)
+    assert.equal(fetches, 1, 'no second request seconds after boot')
+    p.lastLicenseRefreshDoneAt = Date.now() - 61_000
+    assert.equal(p.refreshLicenseAfterCloudUp(), true)
+    await sleep(20)
+    assert.equal(fetches, 2)
+  })
+
+  it('any other answer in between resets the count', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-lic-'))
+    const grant = signGrant()
+    saveLicenseEnvelope(join(dir, 'license.json'), grant)
+    let mode = 'bare'
+    const p = licensePlatform(dir, async () => {
+      if (mode === 'net') throw new Error('ENOTFOUND')
+      return { ok: false, status: 401, json: async () => ({}) }
+    })
+    p.license = grant
+    let t = Date.now()
+    p.now = () => t
+    await p.refreshLicense()
+    mode = 'net'
+    t += 10 * 60 * 1000
+    await p.refreshLicense()
+    mode = 'bare'
+    t += 40 * 60 * 1000
+    await p.refreshLicense() // counts as a fresh first rejection: the network answer reset it
+    assert.notEqual(p.license, null, 'non-consecutive 401s must not purge')
+  })
+
+  it('syncLicense reports a bare 401 as authRejected (not revoked), and the JSON verdict as revoked', async () => {
+    const bareResult = await syncLicense({ licenseKey: TEST_KEY, bridgeId: TEST_BRIDGE_ID, fetchImpl: bare(401) })
+    assert.equal(bareResult.revoked, false)
+    assert.equal(bareResult.authRejected, true)
+    const verdict = await syncLicense({
+      licenseKey: TEST_KEY,
+      bridgeId: TEST_BRIDGE_ID,
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, active: false }) }),
+    })
+    assert.equal(verdict.revoked, true)
+  })
+})
+
+describe('Fix 3: atomic license writes', () => {
+  it('writes license.json through a tmp file + rename (new inode, mode 0600, no leftovers)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-atomic-'))
+    const path = join(dir, 'license.json')
+    const grant = signGrant()
+    saveLicenseEnvelope(path, grant)
+    const ino1 = statSync(path).ino
+    saveLicenseEnvelope(path, grant, Date.now() + 1)
+    const ino2 = statSync(path).ino
+    assert.notEqual(ino1, ino2, 'rename swaps the inode; an in-place write would keep it')
+    purgeLicenseEnvelope(path)
+    assert.notEqual(statSync(path).ino, ino2)
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+    assert.deepEqual(readdirSync(dir), ['license.json'])
+    assert.equal(readLicenseEnvelope(path).grant, null)
+  })
+})
+
+describe('Fix 4: clock high-water reset after a successful online check', () => {
+  it('resets the persisted floor to server time, so a past forward clock jump no longer blocks commands', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-hw-'))
+    const now = new Date()
+    const grant = signGrant({ issuedAt: now })
+    const p = new Platform(quietLog(), { licenseKey: TEST_KEY }, { on() {}, hap: { HapStatusError, HAPStatus } }, {
+      licensePath: join(dir, 'license.json'),
+      registryPath: join(dir, 'registry.json'),
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, status: 'active', grant, serverTime: now.toISOString() }),
+      }),
+    })
+    p.license = grant
+    p.highWaterMs = now.getTime() + 60 * DAY // clock once jumped 60 days forward
+    assert.equal(p.mintCommandCapability('dev-1'), null, 'locked out by the stale floor')
+    await p.refreshLicense()
+    assert.ok(p.highWaterMs <= now.getTime() + 1000, 'floor reset to server time')
+    assert.ok(readLicenseEnvelope(join(dir, 'license.json')).highWaterMs <= now.getTime() + 1000)
+    assert.notEqual(p.mintCommandCapability('dev-1'), null, 'commands work again')
+    p.shutdown()
+  })
+})
+
+describe('Fix 4b: the unsigned serverTime never lowers the floor', () => {
+  it('lowers it only to the signed grant issuedAt, even when serverTime claims an older date', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-hw2-'))
+    const now = new Date()
+    const grant = signGrant({ issuedAt: now })
+    const p = new Platform(quietLog(), { licenseKey: TEST_KEY }, { on() {}, hap: { HapStatusError, HAPStatus } }, {
+      licensePath: join(dir, 'license.json'),
+      registryPath: join(dir, 'registry.json'),
+      publicKeyPem: TEST_PUB_PEM,
+      bridgeId: TEST_BRIDGE_ID,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, status: 'active', grant, serverTime: '2000-01-01T00:00:00Z' }),
+      }),
+    })
+    p.license = grant
+    p.highWaterMs = now.getTime() + 60 * DAY
+    await p.refreshLicense()
+    assert.equal(p.highWaterMs, now.getTime(), 'floor = signed issuedAt, not the forged serverTime')
+    p.shutdown()
+  })
+})
+
+describe('Fix 5: stable bridge id & license refresh on a refused command', () => {
+  function bridgePlatform(dir, config = {}) {
+    return new Platform(quietLog(), { licenseKey: TEST_KEY, ...config }, {
+      on() {},
+      user: { storagePath: () => dir },
+      hap: { HapStatusError, HAPStatus },
+    }, { registryPath: join(dir, 'registry.json') })
+  }
+
+  it('persists the currently computed id on first run and keeps returning it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-bid-'))
+    const p = bridgePlatform(dir)
+    const computed = p.candidateBridgeIds()[0]
+    p.license = null // boot() has loaded the (absent) grant
+    p.licenseEnvState = 'absent'
+    assert.equal(p.bridgeId(), computed)
+    const file = join(dir, 'ewelink-reach', 'bridge-id.json')
+    assert.equal(existsSync(file), true)
+    assert.equal(readPersistedBridgeId(file, ''), computed)
+  })
+
+  it('first run freezes the id the existing grant is bound to', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-bid-'))
+    const p = bridgePlatform(dir, { _bridge: { username: '0E:11:22:33:44:55' } })
+    const candidates = p.candidateBridgeIds()
+    assert.ok(candidates.length > 1)
+    const bound = candidates.at(-1)
+    p.license = { bridgeId: bound }
+    p.licenseEnvState = 'ok'
+    assert.equal(p.bridgeId(), bound)
+    assert.equal(readPersistedBridgeId(join(dir, 'ewelink-reach', 'bridge-id.json'), '0E:11:22:33:44:55'), bound)
+  })
+
+  it('a persisted id wins over whatever the hostname computes now', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-bid-'))
+    const file = join(dir, 'ewelink-reach', 'bridge-id.json')
+    const frozen = 'HB-0123456789ABCDEF01234567'
+    persistBridgeId(file, '', frozen)
+    const p = bridgePlatform(dir)
+    p.license = null
+    p.licenseEnvState = 'absent'
+    assert.deepEqual(p.candidateBridgeIds(), [frozen])
+    assert.equal(p.bridgeId(), frozen)
+  })
+
+  it('does not persist before boot() has read the cached grant', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-bid-'))
+    const p = bridgePlatform(dir)
+    p.bridgeId()
+    assert.equal(existsSync(join(dir, 'ewelink-reach', 'bridge-id.json')), false)
+  })
+
+  it('boot freezes the id a cached grant is bound to even when it is not the first candidate, and commands work', async () => {
+    const config = { _bridge: { username: '0E:11:22:33:44:55' } }
+    let bound
+    const { p, dir } = await makeHarness({
+      devices: [plainDevice()],
+      config,
+      runtime: { bridgeId: undefined },
+      prepare: (dir) => {
+        const probe = new Platform(quietLog(), { licenseKey: TEST_KEY, ...config }, { on() {}, user: { storagePath: () => dir } }, {})
+        const candidates = probe.candidateBridgeIds()
+        assert.ok(candidates.length > 1)
+        bound = candidates.at(-1)
+        saveLicenseEnvelope(join(dir, 'lic.json'), signGrant({ bridgeId: bound }))
+      },
+    })
+    const file = join(dir, 'ewelink-reach', 'bridge-id.json')
+    assert.equal(readPersistedBridgeId(file, '0E:11:22:33:44:55'), bound)
+    assert.equal(p.bridgeId(), bound)
+    assert.notEqual(p.mintCommandCapability('dev-1'), null, 'the cached grant still verifies')
+    p.shutdown()
+  })
+
+  it('a corrupt license.json on first boot freezes nothing; the next boot with a clean grant still works', async () => {
+    const config = { _bridge: { username: '0E:11:22:33:44:55' } }
+    let bound
+    const first = await makeHarness({
+      devices: [plainDevice()],
+      config,
+      runtime: { bridgeId: undefined },
+      prepare: (dir) => {
+        const probe = new Platform(quietLog(), { licenseKey: TEST_KEY, ...config }, { on() {}, user: { storagePath: () => dir } }, {})
+        bound = probe.candidateBridgeIds().at(-1)
+        writeFileSync(join(dir, 'lic.json'), '{"grant": {"v": 3, "bridgeId"')
+      },
+    })
+    const file = join(first.dir, 'ewelink-reach', 'bridge-id.json')
+    assert.equal(existsSync(file), false, 'unreadable license.json must not freeze candidates[0]')
+    first.p.shutdown()
+
+    // next boot (same storage): the license file is fine now and bound to a later candidate
+    saveLicenseEnvelope(join(first.dir, 'lic.json'), signGrant({ bridgeId: bound }))
+    let launch
+    const api = {
+      user: { storagePath: () => first.dir },
+      hap: { uuid: { generate: (s) => `n-${s}` }, Categories: { SWITCH: 8, SENSOR: 10 }, Service: { Switch: 'Switch', MotionSensor: 'Motion', AccessoryInformation: 'Info' }, Characteristic: { On: 'On' }, HapStatusError, HAPStatus },
+      platformAccessory: class { constructor(n, id) { this.displayName = n; this.UUID = id; this.context = {} } getService(t) { return t === 'Info' ? { setCharacteristic() { return this } } : { getCharacteristic: () => ({ onGet() {}, onSet() {}, updateValue() {} }) } } },
+      registerPlatformAccessories() {},
+      on(ev, fn) { if (ev === 'didFinishLaunching') launch = fn },
+    }
+    const p2 = new Platform(quietLog(), { licenseKey: TEST_KEY, autoDiscoverIps: false, ...config }, api, {
+      registryPath: first.registryPath,
+      licensePath: join(first.dir, 'lic.json'),
+      historyPath: join(first.dir, 'history.json'),
+      backfillLogPath: null,
+      publicKeyPem: TEST_PUB_PEM,
+      monitor: false,
+    })
+    await launch()
+    assert.equal(readPersistedBridgeId(file, '0E:11:22:33:44:55'), bound)
+    assert.notEqual(p2.mintCommandCapability('dev-1'), null)
+    p2.shutdown()
+  })
+
+  it('readLicenseEnvelope tells absent, purged, unreadable and ok apart', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-env-'))
+    const path = join(dir, 'license.json')
+    assert.equal(readLicenseEnvelope(path).state, 'absent')
+    writeFileSync(path, '{not json')
+    assert.equal(readLicenseEnvelope(path).state, 'unreadable')
+    writeFileSync(path, '[]')
+    assert.equal(readLicenseEnvelope(path).state, 'unreadable')
+    purgeLicenseEnvelope(path)
+    assert.equal(readLicenseEnvelope(path).state, 'purged')
+    saveLicenseEnvelope(path, signGrant())
+    assert.equal(readLicenseEnvelope(path).state, 'ok')
+  })
+
+  it('a command refused for a missing grant triggers one license refresh, rate-limited to once per 5 minutes', async () => {
+    const { platform } = commandHarness({ cloudUp: true, lan: async () => true, cloud: async () => {} })
+    let fetches = 0
+    platform.runtime.fetchImpl = async () => {
+      fetches += 1
+      throw new Error('ENOTFOUND')
+    }
+    platform.license = null
+    await assert.rejects(() => platform.command({ deviceId: 'd', name: 'D', uiid: 1, channels: 1 }, 'single', true), assertCommunicationFailure)
+    await sleep(20)
+    assert.equal(fetches, 1)
+    await assert.rejects(() => platform.command({ deviceId: 'd', name: 'D', uiid: 1, channels: 1 }, 'single', true), assertCommunicationFailure)
+    await sleep(20)
+    assert.equal(fetches, 1, 'cooldown holds')
+    platform.lastLicenseRefreshRequestAt = Date.now() - 6 * 60 * 1000
+    await assert.rejects(() => platform.command({ deviceId: 'd', name: 'D', uiid: 1, channels: 1 }, 'single', true), assertCommunicationFailure)
+    await sleep(20)
+    assert.equal(fetches, 2)
+  })
+})
+
+describe('Fix 6: mergeCloud ignores stale params of a cloud-offline device', () => {
+  it('keeps live LAN state and the auto-off deadline when the cloud entry is online:false', async () => {
+    const deadline = Date.now() + 30 * 60 * 1000
+    const { p } = await makeHarness({
+      devices: [plainDevice({ name: 'Trace living', ip: '192.168.0.9', outlets: ['on'], autoOffDeadlines: { 0: deadline } })],
+      config: { autoOffDevices: ['Trace living'], autoOffMinutes: 30 },
+    })
+    const device = p.deviceById('dev-1')
+    device.lanOnline = true
+    device.online = true
+    p.mergeCloud([{ deviceid: 'dev-1', name: 'Trace living', online: false, extra: { uiid: 1 }, params: { switch: 'off' } }])
+    assert.equal(device.outlets[0], 'on', 'stale cloud OFF must not overwrite live LAN state')
+    assert.equal(device.autoOffDeadlines?.[0], deadline, 'deadline must survive')
+    assert.equal(p.autoOffTimers.has('dev-1:0'), true)
+
+    // sanity: an online cloud entry still applies its params
+    p.mergeCloud([{ deviceid: 'dev-1', name: 'Trace living', online: true, extra: { uiid: 1 }, params: { switch: 'off' } }])
+    assert.equal(device.outlets[0], 'off')
+    p.shutdown()
+  })
+})
+
+describe('Fix 7: auto-off retries and boot ordering', () => {
+  it('stops the 30s retry loop while unreachable and re-runs the overdue auto-off when the device returns', async () => {
+    const { p } = await makeHarness({
+      devices: [plainDevice({ name: 'Trace living', ip: '192.168.0.9', outlets: ['on'] })],
+      config: { autoOffDevices: ['Trace living'], autoOffMinutes: 0.0005 },
+      runtime: { autoOffMinWaitMs: 10, autoOffRetryMs: 20 },
+    })
+    const device = p.deviceById('dev-1')
+    device.online = false
+    device.lanOnline = false
+    device.cloudOnline = false
+    let calls = 0
+    p.command = async () => {
+      calls += 1
+      throw p.communicationFailure()
+    }
+    p.syncAutoOffForOutlet(device, 0, true)
+    await sleep(250)
+    assert.equal(calls, 1, 'no retry loop while unreachable on LAN and cloud')
+    assert.equal(p.autoOffTimers.has('dev-1:0'), false)
+
+    p.command = async () => {
+      calls += 1
+      p.recordLocalState(device, 0, false)
+    }
+    p.setDeviceOnline(device, true, { source: 'test', silentHistory: true })
+    await sleep(120)
+    assert.equal(calls, 2, 'overdue auto-off runs once the device is back')
+    assert.equal(device.outlets[0], 'off')
+    p.shutdown()
+  })
+
+  async function bootWithStubs({ monitorFails = false, runtime = {}, devices }) {
+    const realStart = LanControl.prototype.startMonitor
+    const realSweep = LanControl.prototype.sweepMissing
+    const realClose = LanControl.prototype.close
+    const realCloudStart = CloudLink.prototype.start
+    const realCloudStop = CloudLink.prototype.stop
+    const state = { cloudStarts: 0, cloudAtCommand: [], commandAt: [] }
+    LanControl.prototype.startMonitor = async () => { if (monitorFails) throw new Error('EADDRINUSE') }
+    LanControl.prototype.sweepMissing = async () => {}
+    LanControl.prototype.close = () => {}
+    CloudLink.prototype.start = async function start() { state.cloudStarts += 1; return false }
+    CloudLink.prototype.stop = () => {}
+    const restore = () => {
+      LanControl.prototype.startMonitor = realStart
+      LanControl.prototype.sweepMissing = realSweep
+      LanControl.prototype.close = realClose
+      CloudLink.prototype.start = realCloudStart
+      CloudLink.prototype.stop = realCloudStop
+    }
+    try {
+      const h = await makeHarness({
+        devices,
+        config: { autoOffDevices: ['Trace living'], autoOffMinutes: 30 },
+        runtime: { monitor: true, fetchImpl: async () => { throw new Error('offline') }, ...runtime },
+      })
+      return { ...h, state, restore }
+    } catch (error) {
+      restore()
+      throw error
+    }
+  }
+
+  it('overdue auto-off deadlines wait for the boot grace (cloud + LAN started) instead of firing 250ms after boot', async () => {
+    const overdue = plainDevice({ name: 'Trace living', ip: '192.168.0.9', outlets: ['on'], autoOffDeadlines: { 0: Date.now() - 60_000 } })
+    const t0 = Date.now()
+    const { p, state, restore } = await bootWithStubs({
+      devices: [overdue],
+      runtime: { autoOffMinWaitMs: 10, autoOffBootGraceMs: 200 },
+    })
+    try {
+      const fired = []
+      p.command = async () => {
+        fired.push({ at: Date.now() - t0, cloudExists: Boolean(p.cloud), cloudStarted: state.cloudStarts })
+        p.recordLocalState(p.deviceById('dev-1'), 0, false)
+      }
+      p.syncAllAutoOffTimers(p.deviceById('dev-1')) // re-arm with the stub in place (boot already armed once)
+      await sleep(100)
+      assert.equal(fired.length, 0, 'must not fire inside the boot grace')
+      await sleep(250)
+      assert.equal(fired.length >= 1, true)
+      assert.equal(fired[0].cloudExists, true)
+      assert.equal(fired[0].cloudStarted, 1)
+    } finally {
+      p.shutdown()
+      restore()
+    }
+  })
+})
+
+describe('Fix 8: shutdown flushes the pending registry save', () => {
+  it('writes a change queued with saveSoon() before the process exits', async () => {
+    const { p, registryPath } = await makeHarness({ devices: [plainDevice()] })
+    p.deviceById('dev-1').name = 'Renamed before shutdown'
+    p.saveSoon()
+    p.shutdown()
+    assert.equal(loadRegistry(registryPath)[0].name, 'Renamed before shutdown')
+  })
+})
+
+describe('Fix 9: LAN monitor failure does not stop the cloud', () => {
+  it('still starts the cloud when startMonitor() throws', async () => {
+    const realStart = LanControl.prototype.startMonitor
+    const realSweep = LanControl.prototype.sweepMissing
+    const realClose = LanControl.prototype.close
+    const realCloudStart = CloudLink.prototype.start
+    const realCloudStop = CloudLink.prototype.stop
+    let cloudStarts = 0
+    LanControl.prototype.startMonitor = async () => { throw new Error('EADDRINUSE') }
+    LanControl.prototype.sweepMissing = async () => {}
+    LanControl.prototype.close = () => {}
+    CloudLink.prototype.start = async () => { cloudStarts += 1; return false }
+    CloudLink.prototype.stop = () => {}
+    let p
+    try {
+      const h = await makeHarness({
+        devices: [plainDevice()],
+        runtime: { monitor: true, fetchImpl: async () => { throw new Error('offline') } },
+      })
+      p = h.p
+      assert.equal(cloudStarts, 1)
+      assert.ok(p.cloud)
+    } finally {
+      p?.shutdown()
+      LanControl.prototype.startMonitor = realStart
+      LanControl.prototype.sweepMissing = realSweep
+      LanControl.prototype.close = realClose
+      CloudLink.prototype.start = realCloudStart
+      CloudLink.prototype.stop = realCloudStop
+    }
+  })
+})
+
+describe('Fix 10: cloud runtime status no longer rewrites cloud-control.json', () => {
+  it('writes cloud-status.json and leaves the UI-owned control file byte-for-byte untouched', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-status-'))
+    const controlPath = join(dir, 'cloud-control.json')
+    const statusPath = join(dir, 'cloud-status.json')
+    writeCloudControl(controlPath, { paused: false, autoReconnect: true, updatedAt: 123 })
+    const before = readFileSync(controlPath, 'utf8')
+    const p = new Platform(quietLog(), {}, { on() {}, hap: {} }, {
+      registryPath: join(dir, 'registry.json'),
+      cloudControlPath: controlPath,
+      cloudStatusPath: statusPath,
+    })
+    p.persistCloudRuntimeState({ up: true, paused: false, autoReconnect: true, hasCredentials: true, lastReason: null })
+    assert.equal(readFileSync(controlPath, 'utf8'), before)
+    assert.equal(readCloudControl(controlPath).runtime, null)
+    assert.equal(readCloudStatus(statusPath).cloudUp, true)
+  })
+
+  it('defaults the status file to <storage>/ewelink-reach/cloud-status.json', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-pfix-status-'))
+    const p = new Platform(quietLog(), {}, { on() {}, user: { storagePath: () => dir }, hap: {} }, {})
+    assert.equal(p.cloudStatusFilePath(), join(dir, 'ewelink-reach', 'cloud-status.json'))
+    p.persistCloudRuntimeState({ up: false })
+    assert.equal(readCloudStatus(join(dir, 'ewelink-reach', 'cloud-status.json')).cloudUp, false)
+    assert.equal(existsSync(join(dir, 'ewelink-reach', 'cloud-control.json')), false)
+  })
+})
+
+function frame(text) {
+  const payload = Buffer.from(text)
+  return Buffer.concat([Buffer.from([0x81, payload.length]), payload])
+}
+
+describe('Fix 11: Frigate motion controller', () => {
+  it('resets motionActive for every camera when the WebSocket closes, so the timer can expire', async () => {
+    let serverSocket
+    const server = http.createServer()
+    server.on('upgrade', (_req, socket) => {
+      serverSocket = socket
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+      // sent after the handshake has been consumed by the client's 'upgrade' handler
+      setTimeout(() => socket.write(frame(JSON.stringify({ topic: 'cam1/motion', payload: 'ON' }))), 50)
+    })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'cam1', devices: ['x'], timeoutMinutes: 1 }],
+      frigateUrl: `http://127.0.0.1:${server.address().port}`,
+      internalKey: 'k',
+    })
+    try {
+      ctl.start()
+      await sleep(150)
+      assert.equal(ctl.state.get('cam1').motionActive, true)
+      serverSocket.destroy()
+      await sleep(150)
+      assert.equal(ctl.state.get('cam1').motionActive, false, 'stale motion must not hold the lights on forever')
+    } finally {
+      ctl.stop()
+      server.close()
+    }
+  })
+
+  it('does not lose a first frame that arrives in the same chunk as the 101 response', async () => {
+    const server = http.createServer()
+    server.on('upgrade', (_req, socket) => {
+      socket.write(Buffer.concat([
+        Buffer.from('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'),
+        frame(JSON.stringify({ topic: 'cam1/motion', payload: 'ON' })),
+      ]))
+    })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'cam1', devices: ['x'], timeoutMinutes: 1 }],
+      frigateUrl: `http://127.0.0.1:${server.address().port}`,
+      internalKey: 'k',
+      onTrigger: async () => {},
+    })
+    try {
+      ctl.start()
+      await sleep(200)
+      assert.equal(ctl.state.get('cam1').motionActive, true)
+    } finally {
+      ctl.stop()
+      server.close()
+    }
+  })
+
+  it('a motion event during the TV check wins: no turn-off, the newer timer stays armed and nothing leaks', async () => {
+    let nowMs = 1_000_000
+    const expired = []
+    let releaseTv
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'cam1', devices: ['x'], timeoutMinutes: 1, tvGuard: { host: '1.2.3.4' } }],
+      frigateUrl: 'http://127.0.0.1:1',
+      now: () => nowMs,
+      checkTv: () => new Promise((resolve) => { releaseTv = () => resolve(false) }),
+      onTrigger: async () => {},
+      onExpire: async (_rule, meta) => { expired.push(meta.camera) },
+    })
+    ctl.onMotionDetected('cam1')
+    const entry = ctl.state.get('cam1')
+    clearTimeout(entry.timer)
+    nowMs += 61_000
+    const pending = ctl.handleTimerExpired('cam1')
+    // new motion arrives while the TV check is still in flight (same clock value on purpose)
+    ctl.onMotionDetected('cam1')
+    const rearmed = entry.timer
+    releaseTv()
+    await pending
+    assert.deepEqual(expired, [], 'must not turn the lights off')
+    assert.equal(entry.timer, rearmed, 'the newer timer is untouched')
+    assert.ok(entry.deadlineMs > nowMs)
+    ctl.stop()
+  })
+
+  it('still turns off when no new motion arrives during the TV check', async () => {
+    let nowMs = 2_000_000
+    const expired = []
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'cam1', devices: ['x'], timeoutMinutes: 1, tvGuard: { host: '1.2.3.4' } }],
+      frigateUrl: 'http://127.0.0.1:1',
+      now: () => nowMs,
+      checkTv: async () => false,
+      onTrigger: async () => {},
+      onExpire: async (_rule, meta) => { expired.push(meta.camera) },
+    })
+    ctl.onMotionDetected('cam1')
+    clearTimeout(ctl.state.get('cam1').timer)
+    nowMs += 61_000
+    await ctl.handleTimerExpired('cam1')
+    assert.deepEqual(expired, ['cam1'])
+    ctl.stop()
+  })
+})
+
+describe('Fix 12: config.schema.json', () => {
+  it('declares allowEmptyCloudPrune (boolean) and frigateInternalKey (string, password)', () => {
+    const schema = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'config.schema.json'), 'utf8'))
+    const props = schema.schema.properties
+    assert.equal(props.allowEmptyCloudPrune.type, 'boolean')
+    assert.equal(props.frigateInternalKey.type, 'string')
+    assert.equal(props.frigateInternalKey['x-schema-form'].type, 'password')
+    const text = JSON.stringify(schema.layout)
+    assert.ok(text.includes('allowEmptyCloudPrune') && text.includes('frigateInternalKey'))
+  })
+})

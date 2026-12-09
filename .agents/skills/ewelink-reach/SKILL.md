@@ -42,7 +42,7 @@ description: Architecture, anti-bypass Ed25519 v3 licensing, Paymob $4/month sub
 2. **Strict v3 Grant Contract**:
    - Requires `v === 3`, concrete `bridgeId` (`HB-<24-hex>`, never `'*'`), `keyHash === keyHashOf(config.licenseKey)`, bounded `offlineUntil`, and valid 64-byte Ed25519 signature.
    - Server enforces **Bridge Seat Limits** (`2` bridges for paid monthly `REACH-PRO`, `3` for admin `REACH-LIFE`, unlimited for `REACH-OWN`) and blocks cross-customer `bridgeId` hijacking.
-   - Server never signs a grant when `active === false`; client immediately calls `purgeLicenseEnvelope()` on `401/403` or `revoked: true`, while keeping valid offline grants untouched on network/DNS/5xx errors.
+   - Server never signs a grant when `active === false`; server JSON `revoked: true` (or `ok: true` + `active: false`) purges cached `license.json` immediately; a bare 401/403 (no such JSON: proxy, Cloudflare, captive portal) purges only after two answers at least 30 minutes apart; network/DNS/5xx keep the valid offline lease untouched.
    - Anti-clock-rollback compares `now` against `issuedAt`, persisted `highWaterMs`, and `registry.json` `mtimeMs`.
    - `authorizeCommand()` mints a 5s HMAC capability token verified inside `LanControl.sendSwitch`/`sendAll` and `CloudLink.updateDevice`.
 3. **Cancel-at-Period-End Invariant**: Cancellation or failed renewal sets `cancel_at_period_end = 1` and keeps `active = true` until `paid_until` expires; expired licenses return `-70402` on toggle without unregistering accessories.
