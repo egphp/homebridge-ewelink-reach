@@ -128,12 +128,13 @@
       "frigateMotionRules": {
         "title": "Frigate Motion Lighting Rules (Optional)",
         "type": "array",
-        "description": "Instant LAN lighting rules triggered by local Frigate camera motion with sliding auto-off timers and optional Apple TV presence guard.",
+        "description": "Instant LAN lighting rules triggered by objects Frigate detects on a camera (person by default, not raw pixel motion) with sliding auto-off timers and optional Apple TV presence guard.",
         "items": {
           "type": "object",
           "properties": {
             "camera": { "type": "string", "title": "Frigate Camera Name (e.g. tenda_cam2)" },
             "devices": { "type": "array", "title": "Target Switch Names", "items": { "type": "string" } },
+            "objects": { "type": "array", "title": "Trigger Objects (Frigate labels)", "default": ["person"], "items": { "type": "string" } },
             "timeoutMinutes": { "type": "number", "title": "Auto-Off Timeout (Minutes)", "default": 60 },
             "tvGuard": {
               "type": "object",

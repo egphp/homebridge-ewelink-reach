@@ -750,7 +750,7 @@ describe('Fix 11: Frigate motion controller', () => {
       serverSocket = socket
       socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
       // sent after the handshake has been consumed by the client's 'upgrade' handler
-      setTimeout(() => socket.write(frame(JSON.stringify({ topic: 'cam1/motion', payload: 'ON' }))), 50)
+      setTimeout(() => socket.write(frame(JSON.stringify({ topic: 'cam1/person', payload: '1' }))), 50)
     })
     await new Promise((r) => server.listen(0, '127.0.0.1', r))
     const ctl = new FrigateMotionController({
@@ -771,12 +771,45 @@ describe('Fix 11: Frigate motion controller', () => {
     }
   })
 
+  it('clears the per-label object counts when the WebSocket closes, so a reconnect starts from zero', async () => {
+    let serverSocket
+    const server = http.createServer()
+    server.on('upgrade', (_req, socket) => {
+      serverSocket = socket
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+      setTimeout(() => {
+        socket.write(frame(JSON.stringify({ topic: 'cam1/person', payload: '1' })))
+        socket.write(frame(JSON.stringify({ topic: 'cam1/cat', payload: '1' })))
+      }, 50)
+    })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'cam1', devices: ['x'], timeoutMinutes: 1, objects: ['person', 'cat'] }],
+      frigateUrl: `http://127.0.0.1:${server.address().port}`,
+      internalKey: 'k',
+      onTrigger: async () => {},
+    })
+    try {
+      ctl.start()
+      await sleep(150)
+      const entry = ctl.state.get('cam1')
+      assert.equal(entry.objectCounts.size, 2)
+      serverSocket.destroy()
+      await sleep(150)
+      assert.equal(entry.objectCounts.size, 0)
+      assert.equal(entry.motionActive, false)
+    } finally {
+      ctl.stop()
+      server.close()
+    }
+  })
+
   it('does not lose a first frame that arrives in the same chunk as the 101 response', async () => {
     const server = http.createServer()
     server.on('upgrade', (_req, socket) => {
       socket.write(Buffer.concat([
         Buffer.from('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'),
-        frame(JSON.stringify({ topic: 'cam1/motion', payload: 'ON' })),
+        frame(JSON.stringify({ topic: 'cam1/person', payload: '1' })),
       ]))
     })
     await new Promise((r) => server.listen(0, '127.0.0.1', r))
