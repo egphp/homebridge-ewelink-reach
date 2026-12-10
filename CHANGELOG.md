@@ -2,6 +2,20 @@
 
 All notable public releases and features of **eWeLink Reach** are documented in this file.
 
+## [1.0.8] — 2026-12-10
+
+### Fixed
+- **Crash-safe storage**: `registry.json` and `license.json` are written atomically (temp file + rename); a corrupt registry is moved aside and devices reload from the Homebridge accessory cache instead of blocking startup.
+- **No phantom gangs**: newly added multi-gang devices take their channel count from a per-`uiid` table instead of the Cloud `switches` array (which reports 4 entries on 1- and 3-gang units). Existing Apple Home accessories are never changed.
+- **No false OFF in HomeKit**: an unreachable device shows *No Response* without first reporting OFF, and is marked offline only after two consecutive failed commands, so "turns off" automations no longer fire on a single dropped request.
+- **Stale Cloud state**: Cloud parameters are ignored for devices the Cloud reports offline, preserving LAN-reported state and Auto-Off countdowns.
+- **Licence resilience**: the offline grant is purged only on the licence server's explicit JSON revoke; a bare HTTP 401/403 (proxy, firewall, captive portal) purges only if repeated at least 30 minutes apart. The bridge ID is persisted, and a forward clock jump can no longer lock out a valid licence.
+- **Cloud connection**: dead WebSocket sessions are detected by a liveness watchdog, concurrent logins are de-duplicated (no more eWeLink app kicks on Pause/Resume), and the link is reported up only after the socket opens. Runtime status moved to `cloud-status.json` so UI Pause/Resume can no longer be overwritten.
+- **LAN**: an mDNS bind error no longer crashes Homebridge, and merged multi-channel commands are bounded by the LAN timeout and abort correctly.
+- **Auto-Off**: no retry loop while a device is unreachable (runs again when it returns), boot-time deadlines wait for LAN/Cloud start-up, and pending state is saved on shutdown.
+- **Frigate motion lighting**: motion state resets when the Frigate socket closes, a new motion during the Apple TV presence check no longer turns lights off, and a first event arriving with the WebSocket handshake is no longer dropped.
+- **Settings UI**: `allowEmptyCloudPrune` and `frigateInternalKey` are now in the settings form, with a new *Frigate Motion Lighting* section.
+
 ## [1.0.7] — 2026-12-09
 
 ### Added
