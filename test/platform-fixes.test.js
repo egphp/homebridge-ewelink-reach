@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
 import http from 'node:http'
 import { createRequire } from 'node:module'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -22,7 +22,7 @@ import {
 } from '../lib/license.js'
 import { FrigateMotionController } from '../lib/motion-automation.js'
 import Platform from '../lib/platform.js'
-import { loadRegistry } from '../lib/registry.js'
+import { loadMotionDeadlines, loadRegistry, saveMotionDeadlines } from '../lib/registry.js'
 
 const { HapStatusError, HAPStatus } = createRequire('/usr/local/lib/node_modules/homebridge/package.json')('@homebridge/hap-nodejs')
 
@@ -853,5 +853,215 @@ describe('Fix 12: config.schema.json', () => {
     assert.equal(props.frigateInternalKey['x-schema-form'].type, 'password')
     const text = JSON.stringify(schema.layout)
     assert.ok(text.includes('allowEmptyCloudPrune') && text.includes('frigateInternalKey'))
+  })
+})
+
+describe('Fix 13: Frigate motion auto-off deadlines survive a restart and follow every state source', () => {
+  const rule = { camera: 'cam1', devices: ['kitchen'], timeoutMinutes: 60 }
+
+  it('a restart with a persisted deadline re-arms the timer from it and expires, clearing the saved deadline', async () => {
+    let nowMs = 5_000_000
+    const saved = []
+    const expired = []
+    const ctl = new FrigateMotionController({
+      rules: [{ ...rule, timeoutMinutes: 60 }],
+      now: () => nowMs,
+      loadDeadlines: () => ({ cam1: nowMs + 80 }),
+      saveDeadlines: (m) => saved.push({ ...m }),
+      onExpire: async (_r, meta) => { expired.push(meta.camera) },
+    })
+    ctl.reconcile(() => true)
+    const entry = ctl.state.get('cam1')
+    assert.equal(entry.deadlineMs, 5_000_080, 'the persisted deadline is used, not a fresh full timeout')
+    assert.ok(entry.timer)
+    nowMs += 100
+    await sleep(150)
+    assert.deepEqual(expired, ['cam1'])
+    assert.deepEqual(saved.at(-1), {}, 'the expired deadline is removed from the file')
+    ctl.stop()
+  })
+
+  it('a persisted deadline that is already past expires right away (and still respects the TV guard)', async () => {
+    const nowMs = 6_000_000
+    const expired = []
+    const ctl = new FrigateMotionController({
+      rules: [{ ...rule, tvGuard: { host: '1.2.3.4' } }],
+      now: () => nowMs,
+      loadDeadlines: () => ({ cam1: nowMs - 3_600_000 }),
+      checkTv: async () => true,
+      onExpire: async (_r, meta) => { expired.push(meta.camera) },
+    })
+    ctl.reconcile(() => true)
+    await sleep(120)
+    assert.deepEqual(expired, [], 'TV is ON: the overdue deadline is extended, not turned off')
+    assert.equal(ctl.state.get('cam1').deadlineMs, nowMs + 3_600_000)
+    ctl.stop()
+  })
+
+  it('a restart with the light ON and no saved deadline arms a full timeout; a light that is OFF stays unarmed and its stale deadline is dropped', () => {
+    const nowMs = 7_000_000
+    const saved = []
+    const ctl = new FrigateMotionController({
+      rules: [rule, { camera: 'cam2', devices: ['hall'], timeoutMinutes: 30 }],
+      now: () => nowMs,
+      loadDeadlines: () => ({ cam2: nowMs + 1000 }),
+      saveDeadlines: (m) => saved.push({ ...m }),
+    })
+    ctl.reconcile((r) => r.camera === 'cam1')
+    assert.equal(ctl.state.get('cam1').deadlineMs, nowMs + 3_600_000)
+    assert.equal(ctl.state.get('cam2').deadlineMs, 0)
+    assert.deepEqual(saved.at(-1), { cam1: nowMs + 3_600_000 })
+    ctl.stop()
+  })
+
+  it('an ON from any other source arms the timer once, an OFF clears it, an unaffected rule is left alone', () => {
+    const nowMs = 8_000_000
+    const ctl = new FrigateMotionController({
+      rules: [rule, { camera: 'cam2', devices: ['hall'], timeoutMinutes: 30 }],
+      now: () => nowMs,
+    })
+    ctl.reconcile((r) => (r.camera === 'cam1' ? true : undefined))
+    const first = ctl.state.get('cam1').timer
+    assert.equal(ctl.state.get('cam1').deadlineMs, nowMs + 3_600_000)
+    assert.equal(ctl.state.get('cam2').deadlineMs, 0, 'cam2 is not touched')
+    ctl.reconcile((r) => (r.camera === 'cam1' ? true : undefined))
+    assert.equal(ctl.state.get('cam1').timer, first, 'a repeated ON report never re-arms or extends the deadline')
+    ctl.reconcile((r) => (r.camera === 'cam1' ? false : undefined))
+    assert.equal(ctl.state.get('cam1').deadlineMs, 0)
+    assert.equal(ctl.state.get('cam1').timer, null)
+    ctl.stop()
+  })
+
+  it('writes the deadline when motion arms it, debounces extensions and flushes them on stop()', async () => {
+    let nowMs = 9_000_000
+    const saved = []
+    const ctl = new FrigateMotionController({
+      rules: [rule],
+      now: () => nowMs,
+      saveDeadlines: (m) => saved.push({ ...m }),
+      onTrigger: async () => {},
+    })
+    ctl.onMotionDetected('cam1')
+    assert.deepEqual(saved, [{ cam1: nowMs + 3_600_000 }], 'first arm is written at once')
+    nowMs += 5000
+    ctl.onMotionDetected('cam1')
+    assert.equal(saved.length, 1, 'a sliding extension is debounced')
+    ctl.stop()
+    assert.deepEqual(saved.at(-1), { cam1: nowMs + 3_600_000 }, 'stop() flushes the pending extension')
+  })
+
+  it('registry helpers round-trip atomically and treat a torn or missing file as no deadlines', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reach-md-'))
+    const file = join(dir, 'ewelink-reach', 'motion-deadlines.json')
+    assert.deepEqual(loadMotionDeadlines(file), {})
+    saveMotionDeadlines(file, { cam1: 123, bad: 'x' })
+    assert.deepEqual(loadMotionDeadlines(file), { cam1: 123 })
+    assert.equal(readdirSync(join(dir, 'ewelink-reach')).some((f) => f.endsWith('.tmp')), false)
+    writeFileSync(file, '{"deadlines": {"cam1": 1')
+    assert.deepEqual(loadMotionDeadlines(file), {})
+  })
+
+  async function bootMotion({ devices, persisted = null, grace = 0, rules }) {
+    const real = {
+      start: LanControl.prototype.startMonitor,
+      sweep: LanControl.prototype.sweepMissing,
+      close: LanControl.prototype.close,
+      cloudStart: CloudLink.prototype.start,
+      cloudStop: CloudLink.prototype.stop,
+    }
+    LanControl.prototype.startMonitor = async () => {}
+    LanControl.prototype.sweepMissing = async () => {}
+    LanControl.prototype.close = () => {}
+    CloudLink.prototype.start = async () => false
+    CloudLink.prototype.stop = () => {}
+    const restore = () => {
+      LanControl.prototype.startMonitor = real.start
+      LanControl.prototype.sweepMissing = real.sweep
+      LanControl.prototype.close = real.close
+      CloudLink.prototype.start = real.cloudStart
+      CloudLink.prototype.stop = real.cloudStop
+    }
+    try {
+      const h = await makeHarness({
+        devices,
+        config: { frigateUrl: 'http://127.0.0.1:1', frigateInternalKey: 'k', frigateMotionRules: rules || [rule] },
+        runtime: { monitor: true, fetchImpl: async () => { throw new Error('offline') }, autoOffBootGraceMs: grace },
+        prepare: (dir) => {
+          if (!persisted) return
+          mkdirSync(join(dir, 'ewelink-reach'), { recursive: true })
+          saveMotionDeadlines(join(dir, 'ewelink-reach', 'motion-deadlines.json'), persisted)
+        },
+      })
+      return { ...h, restore, file: join(h.dir, 'ewelink-reach', 'motion-deadlines.json') }
+    } catch (error) {
+      restore()
+      throw error
+    }
+  }
+
+  it('Platform: kitchen found ON after a restart with an overdue persisted deadline is turned off after the boot grace', async () => {
+    const { p, restore, file } = await bootMotion({
+      devices: [plainDevice({ name: 'kitchen', ip: '192.168.0.9', outlets: ['on'] })],
+      persisted: { cam1: Date.now() - 60_000 },
+      grace: 200,
+    })
+    try {
+      const calls = []
+      p.command = async (device, outlet, on) => {
+        calls.push({ outlet, on })
+        p.recordLocalState(device, outlet === 'single' ? 0 : outlet, on)
+      }
+      await sleep(80)
+      assert.equal(calls.length, 0, 'waits for LAN + cloud like the auto-off boot grace')
+      await sleep(300)
+      assert.deepEqual(calls, [{ outlet: 'single', on: false }])
+      assert.deepEqual(loadMotionDeadlines(file), {})
+    } finally {
+      p.shutdown()
+      restore()
+    }
+  })
+
+  it('Platform: kitchen ON after a restart with nothing persisted gets the full timeout, saved to disk', async () => {
+    const { p, restore, file } = await bootMotion({
+      devices: [plainDevice({ name: 'kitchen', outlets: ['on'] })],
+    })
+    try {
+      const entry = p.frigateMotion.state.get('cam1')
+      const left = entry.deadlineMs - Date.now()
+      assert.ok(left > 59 * 60_000 && left <= 60 * 60_000, `deadline ~60m away, got ${left}`)
+      const onDisk = loadMotionDeadlines(file)
+      assert.equal(onDisk.cam1, entry.deadlineMs)
+    } finally {
+      p.shutdown()
+      restore()
+    }
+  })
+
+  it('Platform: a light turned ON by Apple Home / wall switch / cloud (not motion) arms its channel rule only, and OFF clears it', async () => {
+    const hall = {
+      deviceId: 'hall-1', name: 'Hall', uiid: 4, model: 'MULTI', ip: null, lanKey: 'k', channels: 4,
+      names: { 1: 'Hall one', 2: 'Hall two' }, outlets: ['off', 'off', 'off', 'off'],
+    }
+    const { p, restore, file } = await bootMotion({
+      devices: [hall],
+      rules: [{ camera: 'cam1', devices: ['Hall two'], timeoutMinutes: 60 }],
+    })
+    try {
+      const device = p.deviceById('hall-1')
+      const entry = p.frigateMotion.state.get('cam1')
+      assert.equal(entry.deadlineMs, 0, 'everything is OFF after boot: nothing armed')
+      p.recordLocalState(device, 0, true)
+      assert.equal(entry.deadlineMs, 0, 'sibling channel one must not arm the channel-two rule')
+      p.apply('hall-1', { switches: [{ outlet: 1, switch: 'on' }] }, { transport: 'cloud', source: 'physical', silentHistory: true })
+      assert.ok(entry.deadlineMs > Date.now() + 59 * 60_000, 'external ON arms now + timeout')
+      assert.equal(loadMotionDeadlines(file).cam1, entry.deadlineMs)
+      p.apply('hall-1', { switches: [{ outlet: 1, switch: 'off' }] }, { transport: 'cloud', source: 'physical', silentHistory: true })
+      assert.equal(entry.deadlineMs, 0)
+      assert.deepEqual(loadMotionDeadlines(file), {})
+    } finally {
+      p.shutdown()
+      restore()
+    }
   })
 })
