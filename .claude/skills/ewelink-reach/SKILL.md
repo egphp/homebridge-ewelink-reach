@@ -66,3 +66,27 @@ description: Architecture, anti-bypass Ed25519 v3 licensing, Paymob $4/month sub
    - Commit and push `main` + tag `vX.Y.Z` to both `origin` and `public`.
    - Create GitHub Release `vX.Y.Z` on `egphp/homebridge-ewelink-reach` (required by Homebridge Verified).
    - Run `npm publish --access public` and confirm `registry.npmjs.org/homebridge-ewelink-reach` `dist-tags.latest === X.Y.Z`.
+
+## 4. Frigate Motion Lighting — "Light Won't Stay Off" Runbook (2026-12-11)
+
+Symptom: a light controlled by `frigateMotionRules` turns off on schedule and then turns back on by itself, or never seems to turn off.
+
+1. **Read the evidence first; don't touch plugin code yet.**
+   - `~/.homebridge/ewelink-reach/history.json`: look for `source: "frigate_motion"` ON entries 10–25 s after a `Frigate Motion Auto-Off`.
+   - `~/.homebridge/homebridge.log`: `grep -a Frigate`.
+   - Frigate events: `GET http://127.0.0.1:5040/api/events?cameras=<cam>` with header `x-frigate-internal-key` (key from `readFrigateInternalKey()`).
+   - The real frame at the ON second: `GET /api/<cam>/recordings/<unix_ts>/snapshot.jpg`. Open it and look.
+2. **Known cause: static objects detected as `person`.**
+   - When the light turns off, the camera switches to IR. The tiny `yolov9-t-320` model then sees the kitchen water jugs (tenda_cam2, ~1% of the frame, score 0.70–0.75) as a person.
+   - In the reception (tenda_cam4), the picture on the cabinet and people on the TV show up the same way, at 1–3% of the frame.
+   - Frigate confirms the track (median score ≥ `threshold` 0.7) and publishes `<cam>/person` = 1. The plugin turns the light ON.
+   - The track then turns false-positive and the **event is deleted**. That is why `/api/events` and the DB show nothing at that time.
+3. **Fix in Frigate, not in the plugin (no guard/cooldown hacks).**
+   - Use a per-camera `objects.filters.person.min_area` in `~/frigate/config/config.yaml` (repo `egphp/frigate`). Current values: tenda_cam2 `0.02`, tenda_cam4 `0.035`.
+   - Choose the value from data: list the bbox areas of the last ~300 events per camera. Set the value above the false hits and below the smallest real person (2.7% kitchen, 4.5% reception).
+   - Don't raise `threshold` to 0.8: partly hidden real people score 0.74–0.78.
+   - Use an object mask only as a last resort: it hides a real person standing on that spot.
+   - Apply with `docker restart frigate`. Verify that `/api/config` shows `min_area` in pixels (4608 / 8064 at 640×360) and that the plugin log shows `Frigate real-time motion WebSocket connected`.
+4. **A light that stays on because people are really there is not a bug.**
+   - The timer restarts on every real person (`timeoutMinutes`: kitchen 60, reception 90).
+   - Check: the last real event + timeout should equal the off time. Example on 2026-12-11: last person at 01:59, off at 03:29.
