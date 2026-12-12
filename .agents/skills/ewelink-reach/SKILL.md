@@ -88,5 +88,6 @@ Symptom: a light controlled by `frigateMotionRules` turns off on schedule and th
    - Use an object mask only as a last resort: it hides a real person standing on that spot.
    - Apply with `docker restart frigate`. Verify that `/api/config` shows `min_area` in pixels (4608 / 8064 at 640×360) and that the plugin log shows `Frigate real-time motion WebSocket connected`.
 4. **A light that stays on because people are really there is not a bug.**
-   - The timer restarts on every real person (`timeoutMinutes`: kitchen 60, reception 90).
+   - The timer restarts on every real person (`timeoutMinutes`: reception 90).
+   - The kitchen is NOT on motion (owner 2026-12-12: «المطبخ دايما منور بلاش مع الحركة»): its `tenda_cam2` rule was removed and `kitchen` is in `alwaysOnDevices`. Do not add it back.
    - Check: the last real event + timeout should equal the off time. Example on 2026-12-11: last person at 01:59, off at 03:29.
