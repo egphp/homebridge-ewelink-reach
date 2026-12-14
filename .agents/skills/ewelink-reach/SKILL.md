@@ -88,6 +88,10 @@ Symptom: a light controlled by `frigateMotionRules` turns off on schedule and th
    - Use an object mask only as a last resort: it hides a real person standing on that spot.
    - Apply with `docker restart frigate`. Verify that `/api/config` shows `min_area` in pixels (4608 / 8064 at 640×360) and that the plugin log shows `Frigate real-time motion WebSocket connected`.
 4. **A light that stays on because people are really there is not a bug.**
-   - The timer restarts on every real person (`timeoutMinutes`: reception 90).
+   - The timer restarts on every **active (moving)** real person (`timeoutMinutes`: reception 60, owner 2026-12-14).
    - The kitchen is NOT on motion (owner 2026-12-12: «المطبخ دايما منور بلاش مع الحركة»): its `tenda_cam2` rule was removed and `kitchen` is in `alwaysOnDevices`. Do not add it back.
-   - Check: the last real event + timeout should equal the off time. Example on 2026-12-11: last person at 01:59, off at 03:29.
+   - Check: the last real active event + timeout should equal the off time.
+5. **Stationary objects must NEVER hold the timer open (2026-12-14).**
+   - `FrigateMotionController` listens to `<camera>/<label>/active` (moving objects only, ignoring total `<camera>/<label>` counts) and drops `events` updates where `after.stationary === true`, `after.active === false`, or `after.false_positive === true` (and `reviews` with `after.end_time != null`).
+   - Do **not** set a short `detect.stationary.max_frames` on `person` in Frigate to "expire" a static chair: `NorfairTracker` deregistering a stationary chair causes it to be re-detected as a brand-new `active: true` `person` loop on any shadow/light change. Keeping it quietly absorbed as `stationary: true` by Frigate's `StationaryMotionClassifier` while the plugin ignores stationary updates breaks the loop completely.
+   - `probeAirPlayStatusFlags()` uses `plutil -extract statusFlags raw -o - -` (not `-convert json`, which fails on tvOS `/info` binary plists containing `<data>` keys).

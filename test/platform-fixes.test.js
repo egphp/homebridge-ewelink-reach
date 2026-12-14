@@ -1,5 +1,7 @@
+import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
 import http from 'node:http'
+import net from 'node:net'
 import { createRequire } from 'node:module'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +22,7 @@ import {
   saveLicenseEnvelope,
   syncLicense,
 } from '../lib/license.js'
-import { FrigateMotionController } from '../lib/motion-automation.js'
+import { FrigateMotionController, probeAirPlayStatusFlags } from '../lib/motion-automation.js'
 import Platform from '../lib/platform.js'
 import { loadMotionDeadlines, loadRegistry, saveMotionDeadlines } from '../lib/registry.js'
 
@@ -750,7 +752,7 @@ describe('Fix 11: Frigate motion controller', () => {
       serverSocket = socket
       socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
       // sent after the handshake has been consumed by the client's 'upgrade' handler
-      setTimeout(() => socket.write(frame(JSON.stringify({ topic: 'cam1/person', payload: '1' }))), 50)
+      setTimeout(() => socket.write(frame(JSON.stringify({ topic: 'cam1/person/active', payload: '1' }))), 50)
     })
     await new Promise((r) => server.listen(0, '127.0.0.1', r))
     const ctl = new FrigateMotionController({
@@ -778,8 +780,8 @@ describe('Fix 11: Frigate motion controller', () => {
       serverSocket = socket
       socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
       setTimeout(() => {
-        socket.write(frame(JSON.stringify({ topic: 'cam1/person', payload: '1' })))
-        socket.write(frame(JSON.stringify({ topic: 'cam1/cat', payload: '1' })))
+        socket.write(frame(JSON.stringify({ topic: 'cam1/person/active', payload: '1' })))
+        socket.write(frame(JSON.stringify({ topic: 'cam1/cat/active', payload: '1' })))
       }, 50)
     })
     await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -809,7 +811,7 @@ describe('Fix 11: Frigate motion controller', () => {
     server.on('upgrade', (_req, socket) => {
       socket.write(Buffer.concat([
         Buffer.from('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'),
-        frame(JSON.stringify({ topic: 'cam1/person', payload: '1' })),
+        frame(JSON.stringify({ topic: 'cam1/person/active', payload: '1' })),
       ]))
     })
     await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -874,6 +876,49 @@ describe('Fix 11: Frigate motion controller', () => {
     await ctl.handleTimerExpired('cam1')
     assert.deepEqual(expired, ['cam1'])
     ctl.stop()
+  })
+
+  it('pollTvGuards does not re-arm a deadline cleared while checkTv was in flight', async () => {
+    let releaseTv
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'cam1', devices: ['x'], timeoutMinutes: 1, tvGuard: { host: '1.2.3.4' } }],
+      frigateUrl: 'http://127.0.0.1:1',
+      checkTv: () => new Promise((resolve) => { releaseTv = () => resolve(true) }),
+      onTrigger: async () => {},
+    })
+    ctl.onMotionDetected('cam1')
+    const pending = ctl.pollTvGuards()
+    ctl.reconcile(() => false)
+    assert.equal(ctl.state.get('cam1').deadlineMs, 0)
+    releaseTv()
+    await pending
+    assert.equal(ctl.state.get('cam1').deadlineMs, 0, 'cleared deadline must stay cleared')
+    ctl.stop()
+  })
+
+  it('probeAirPlayStatusFlags extracts statusFlags even when the binary plist contains <data> keys', async () => {
+    if (process.platform !== 'darwin') return
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>statusFlags</key><integer>2628</integer>
+  <key>pk</key><data>AQIDBA==</data>
+</dict></plist>`
+    const bplist = execFileSync('plutil', ['-convert', 'binary1', '-o', '-', '-'], { input: xml })
+    const server = net.createServer((socket) => {
+      socket.once('data', () => {
+        const hdr = `RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: ${bplist.length}\r\n\r\n`
+        socket.write(Buffer.concat([Buffer.from(hdr), bplist]))
+      })
+    })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    try {
+      const flags = await probeAirPlayStatusFlags('127.0.0.1', server.address().port, 1500)
+      assert.equal(flags, 2628)
+      assert.equal((flags & 0x800) !== 0, true)
+    } finally {
+      server.close()
+    }
   })
 })
 
