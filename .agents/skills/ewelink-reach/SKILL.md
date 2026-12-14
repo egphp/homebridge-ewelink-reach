@@ -55,17 +55,19 @@ description: Architecture, anti-bypass Ed25519 v3 licensing, Paymob $4/month sub
    ```bash
    grep -rnE "REACH-OWN|REACH-PRO|REACH-LIFE|BEGIN PRIVATE" lib/ test/ config.schema.json package.json README.md CLAUDE.md AGENTS.md .claude/ .agents/
    ```
-2. **Run Full Test Suite (32+ tests)**:
+2. **Run Full Test Suite (122+ tests)**:
    ```bash
    npm test
    ```
 3. **Verify Live on Mac Homebridge (Run-Twice Idempotency)**:
-   - Restart Homebridge, confirm `Loaded 20 cached accessories`, `eWeLink Reach license verified (... Ed25519 v3 offline grant cached)`, `0` `HAP-NodeJS WARNING` lines in `~/.homebridge/homebridge.log`, and live bridge heartbeat in `egphp.com/admin/account.php?tab=thabit&view=status`.
-4. **Release to GitHub & npm**:
-   - Bump version in `package.json` and `PLUGIN_VERSION` in `lib/platform.js`.
-   - Commit and push `main` + tag `vX.Y.Z` to both `origin` and `public`.
+   - Confirm `Loaded 19 cached accessories` (or current count), `eWeLink Reach license verified (... Ed25519 v3 offline grant cached)`, `0` `HAP-NodeJS WARNING` lines in `~/.homebridge/homebridge.log`, and live bridge heartbeat in `egphp.com/admin/account.php?tab=thabit&view=status`.
+4. **Release to GitHub & npm (Keep Both Strictly In Sync)**:
+   - Bump version in `package.json`, `package-lock.json`, `lib/platform.js` (`PLUGIN_VERSION`), `CLAUDE.md`, `CHANGELOG.md`, and `README.md` highlights.
+   - Check `npm whoami` BEFORE pushing `public`: npm restricts bypass-2FA tokens (`E401` after expiry); if expired, run `npm login --auth-type=web` (owner approves WebAuthn/Touch ID in Google Chrome) and approve publish 2FA too. Never leave `egphp/homebridge-ewelink-reach` `package.json` ahead of npm `latest` (breaks Homebridge Verified's version-match check).
+   - Commit and push `main` + annotated tag `vX.Y.Z` to both `origin` and `public`.
    - Create GitHub Release `vX.Y.Z` on `egphp/homebridge-ewelink-reach` (required by Homebridge Verified).
-   - Run `npm publish --access public` and confirm `registry.npmjs.org/homebridge-ewelink-reach` `dist-tags.latest === X.Y.Z`.
+   - Run `npm publish --access public`. Because npm processes new tarballs asynchronously (~2–4 min) and Cloudflare caches early `404` probes for `300s`, wait until BOTH `npm view homebridge-ewelink-reach dist-tags.latest === X.Y.Z` AND `npm pack homebridge-ewelink-reach@X.Y.Z` / bare tarball `HTTP/2 200` succeed before commenting `/check` on `homebridge/plugins#1432`.
+   - **Homebridge Verified `#1432` notes**: `@homebridge-plugins/homebridge-ewelink` is already verified & actively maintained by `bwp91` (the main reviewer); `Disk Writes: /workspace/test-area/19, 20` is a known Homebridge checker false positive from `StorageService` file descriptors.
 
 ## 4. Frigate Motion Lighting — "Light Won't Stay Off" Runbook (2026-12-11)
 
