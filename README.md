@@ -102,11 +102,12 @@ Configure directly in the **Homebridge Config UI** (with interactive settings + 
 | `autoDiscoverIps` | `true` | Automatically discovers and heals missing or DHCP-changed switch IPs via mDNS and targeted port-8081 checks. |
 | `lanTimeoutMs` | `1500` | Maximum local LAN wait (`500–2400 ms`) before seamlessly falling back to CoolKit Cloud under HomeKit's 3-second threshold. |
 
-### Recent Highlights (`v1.0.6`)
+### Recent Highlights (`v1.0.9`)
 
-- **New — Smart Auto-Off Timers (`autoOffDevices` & `autoOffMinutes`):** Automatically turn off balconies, terraces, heaters, or hallways after 1 hour (or any custom duration per switch/channel), regardless of whether toggled from the wall, Apple Home, or eWeLink, with live countdown badges in the Homebridge UI.
-- **New — Automatic Deleted-Device Sync (`syncDeletedDevices`):** Devices deleted from your eWeLink account are automatically removed from Homebridge and Apple Home on Cloud sync and periodic 15-minute account checks.
-- **Hardened — Multi-Gang LAN Isolation & `BL602` Stability (`v1.0.5`):** Strictly isolated per-channel `/zeroconf/switches` payloads, `AbortSignal` socket cancellation on LAN timeouts, late Cloud WS ack reconciliation, and passive-first reachability sensing for `BL602` / `MINIR4` switches.
+- **New — Frigate Motion Lighting & Apple TV Presence Guard (`v1.0.8`–`v1.0.9`):** Real-time WebSocket integration with Frigate NVR triggering on moving detected objects (`<camera>/<label>/active`, ignoring stationary false positives), persistent auto-off deadlines across Homebridge restarts, and native Apple TV AirPlay presence detection.
+- **New — Live Cloud Pairing Mode & Lightbulb Auto-Detection (`v1.0.7`):** Pause eWeLink Cloud or toggle `cloudAutoReconnect` live from the Homebridge Custom UI without restarting so you can pair new switches in the eWeLink app while local LAN stays active, plus automatic `Service.Lightbulb` detection (`tags.deviceIconType === 3`).
+- **Hardened — Atomic Storage, Cloud Watchdog & Offline Resilience (`v1.0.8`):** Crash-safe atomic writes for registry and licence files, per-`uiid` channel counts (no phantom gangs), 2-failure offline hysteresis (no false OFF automations), and Cloud WebSocket liveness watchdog.
+- **Smart Auto-Off Timers & Deleted-Device Sync (`v1.0.6`):** Per-switch and per-channel auto-off countdowns (`autoOffDevices`) from any toggle source plus automatic HomeKit cleanup when devices are deleted from eWeLink (`syncDeletedDevices`).
 
 ### Migrating from `homebridge-ewelink` Without Breaking Apple Home
 

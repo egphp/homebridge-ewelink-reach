@@ -2,6 +2,13 @@
 
 All notable public releases and features of **eWeLink Reach** are documented in this file.
 
+## [1.0.9] — 2026-12-14
+
+### Fixed
+- **Persistent Frigate motion auto-off deadlines**: Active Frigate motion auto-off deadlines now persist atomically in `ewelink-reach/motion-deadlines.json`, re-arm on boot for lights already `ON`, and arm when a rule's target turns `ON` from Apple Home, a physical wall switch, or eWeLink Cloud.
+- **Detected-object & active-only Frigate triggers**: Motion lighting now subscribes to `<camera>/<label>/active` (moving detected objects such as `person`, configured via `objects`) instead of raw pixel `<camera>/motion` or total counts, and ignores `stationary: true`, `active: false`, `false_positive: true`, and ended reviews so static objects never hold the auto-off timer open.
+- **Apple TV AirPlay presence probe**: `probeAirPlayStatusFlags()` now uses `plutil -extract statusFlags raw` instead of `-convert json` (which failed on tvOS `/info` binary plists containing `<data>` entries), and `pollTvGuards()` avoids re-arming a deadline cleared while a TV check is in flight.
+
 ## [1.0.8] — 2026-12-10
 
 ### Fixed
