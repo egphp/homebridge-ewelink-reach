@@ -136,6 +136,8 @@
             "devices": { "type": "array", "title": "Target Switch Names", "items": { "type": "string" } },
             "objects": { "type": "array", "title": "Trigger Objects (Frigate labels)", "default": ["person"], "items": { "type": "string" } },
             "timeoutMinutes": { "type": "number", "title": "Auto-Off Timeout (Minutes)", "default": 60 },
+            "manualOffCooldownSeconds": { "type": "number", "title": "Manual-Off Cooldown (Seconds)", "default": 60, "minimum": 0 },
+            "autoOffSettleSeconds": { "type": "number", "title": "Post-Auto-Off IR Settle Delay (Seconds)", "default": 15, "minimum": 0 },
             "tvGuard": {
               "type": "object",
               "title": "TV Presence Guard (Optional)",

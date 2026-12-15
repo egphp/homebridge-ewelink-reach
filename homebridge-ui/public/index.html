@@ -372,6 +372,16 @@
     color: var(--ink-3);
     font-size: 11px;
   }
+
+  .reach-timer-live {
+    color: var(--blue);
+    font-weight: 600;
+  }
+
+  .reach-timer-pause {
+    color: var(--amber);
+    font-weight: 600;
+  }
 </style>
 
 <div class="reach-shell">
@@ -486,6 +496,14 @@
       });
     }
 
+    function fmtCountdown(remainingMs) {
+      const totalSec = Math.max(1, Math.ceil(remainingMs / 1000));
+      if (totalSec < 60) return totalSec + 's';
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      return mins + 'm ' + String(secs).padStart(2, '0') + 's';
+    }
+
     function renderDevices(devices) {
       const strip = document.getElementById('deviceStrip');
       const offline = devices.filter((d) => !d.online);
@@ -516,6 +534,14 @@
         return { target: '', mins: defaultAutoMins };
       }).filter((r) => Boolean(r.target));
 
+      const motionRules = (rules.frigateMotionRules || []).map((r) => ({
+        camera: String(r.camera || ''),
+        mins: Number(r.timeoutMinutes) > 0 ? Number(r.timeoutMinutes) : 60,
+        targets: Array.isArray(r.devices) ? r.devices.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean) : [],
+      })).filter((r) => r.camera && r.targets.length > 0);
+      const motionDeadlines = (currentData.motion && currentData.motion.deadlines) || {};
+      const motionMeta = (currentData.motion && currentData.motion.meta) || {};
+
       const nowMs = Date.now();
       const sorted = [...devices].sort((a, b) => (a.online === b.online ? a.name.localeCompare(b.name) : (a.online ? 1 : -1)));
       strip.innerHTML = sorted.map((d) => {
@@ -527,25 +553,44 @@
         const lowerId = String(d.deviceId || '').trim().toLowerCase();
         const isAlways = alwaysOnSet.has(lowerName) || alwaysOnSet.has(lowerId);
         const chNames = Object.values(d.names || {}).map((n) => String(n || '').trim().toLowerCase());
-        const matchedAuto = !isAlways && autoOffEntries.find((r) => r.target === lowerName || r.target === lowerId || chNames.includes(r.target));
+        const matchedMotion = !isAlways && motionRules.find((r) => r.targets.some((t) => t === lowerName || t === lowerId || chNames.includes(t)));
+        const matchedAuto = !isAlways && !matchedMotion && autoOffEntries.find((r) => r.target === lowerName || r.target === lowerId || chNames.includes(r.target));
 
-        let ruleHint = '';
+        let ruleHintHtml = '';
+        let tooltip = d.offlineReason || d.ip || d.model || '';
         if (isAlways) {
-          ruleHint = ' · Always-On';
+          ruleHintHtml = esc(' · Always-On');
+        } else if (matchedMotion) {
+          const cam = matchedMotion.camera;
+          const mDeadline = Number(motionDeadlines[cam] || 0);
+          const mInfo = motionMeta[cam] || {};
+          const suppressUntil = Number(mInfo.suppressUntilMs || 0);
+          if (mInfo.lastMotionAt) {
+            tooltip = (tooltip ? tooltip + ' · ' : '') + 'Camera: ' + cam + ' · Last motion: ' + fmtTime(mInfo.lastMotionAt);
+          } else {
+            tooltip = (tooltip ? tooltip + ' · ' : '') + 'Camera: ' + cam;
+          }
+          if (!anyOn && suppressUntil > nowMs) {
+            const pauseLabel = mInfo.suppressReason === 'auto_off_settle' ? 'IR Settle ' : 'Manual-Off Pause ';
+            ruleHintHtml = ' · <span class="reach-timer-pause">' + esc(pauseLabel + fmtCountdown(suppressUntil - nowMs)) + '</span>';
+          } else if (anyOn && mDeadline > nowMs) {
+            ruleHintHtml = ' · <span class="reach-timer-live">' + esc('Motion Off in ' + fmtCountdown(mDeadline - nowMs)) + '</span>';
+          } else {
+            ruleHintHtml = esc(' · Motion ' + matchedMotion.mins + 'm');
+          }
         } else if (matchedAuto) {
           const deadlines = d.autoOffDeadlines ? Object.values(d.autoOffDeadlines).map(Number).filter((v) => v > nowMs) : [];
           if (deadlines.length > 0 && anyOn) {
-            const leftMin = Math.max(1, Math.ceil((Math.min(...deadlines) - nowMs) / 60000));
-            ruleHint = ' · Auto-Off in ' + leftMin + 'm';
+            ruleHintHtml = ' · <span class="reach-timer-live">' + esc('Auto-Off in ' + fmtCountdown(Math.min(...deadlines) - nowMs)) + '</span>';
           } else {
-            ruleHint = ' · Auto-Off ' + matchedAuto.mins + 'm';
+            ruleHintHtml = esc(' · Auto-Off ' + matchedAuto.mins + 'm');
           }
         }
 
-        return '<span class="reach-chip ' + (!d.online ? 'offline' : '') + '" title="' + esc(d.offlineReason || d.ip || d.model) + '">'
+        return '<span class="reach-chip ' + (!d.online ? 'offline' : '') + '" title="' + esc(tooltip) + '">'
           + '<span class="reach-dot ' + dotClass + '"></span>'
           + '<bdi>' + esc(d.name) + '</bdi>'
-          + '<span class="reach-muted">' + stateLabel + ipHint + esc(ruleHint) + '</span>'
+          + '<span class="reach-muted">' + stateLabel + ipHint + ruleHintHtml + '</span>'
           + '</span>';
       }).join('');
     }
@@ -556,7 +601,7 @@
       const filtered = (currentData.events || []).filter((ev) => {
         if (activeFilter === 'internal' && ev.direction !== 'internal') return false;
         if (activeFilter === 'external' && ev.direction !== 'external') return false;
-        if (activeFilter === 'automation' && ev.source !== 'auto_off' && ev.source !== 'always_on' && ev.source !== 'always_on_guard' && ev.source !== 'cloud_deleted') return false;
+        if (activeFilter === 'automation' && ev.source !== 'auto_off' && ev.source !== 'frigate_motion' && ev.source !== 'always_on' && ev.source !== 'always_on_guard' && ev.source !== 'cloud_deleted') return false;
         if (activeFilter === 'offline' && ev.ok !== false && ev.state !== 'offline' && ev.state !== 'online') return false;
         if (!q) return true;
         const hay = [ev.channelName, ev.deviceName, ev.actor, ev.remoteIp, ev.detail, ev.state].join(' ').toLowerCase();
@@ -664,7 +709,7 @@
       try {
         const data = await window.homebridge.request('/dashboard');
         if (!data) return;
-        const fp = JSON.stringify([data.summary, data.rules, data.cloud, data.events?.[0]?.id, data.devices?.map((d) => [d.deviceId, d.online, d.outlets, d.autoOffDeadlines])]);
+        const fp = JSON.stringify([data.summary, data.rules, data.motion, data.cloud, data.events?.[0]?.id, data.devices?.map((d) => [d.deviceId, d.online, d.outlets, d.autoOffDeadlines])]);
         currentData = data;
         document.getElementById('reachUpdated').textContent =
           'Rolling 48-hour retention · Auto-updating live · Last check ' + new Date().toLocaleTimeString();
@@ -735,6 +780,11 @@
       window.homebridge.showSchemaForm();
       refreshDashboard(true);
       setInterval(() => refreshDashboard(false), 4000);
+      setInterval(() => {
+        if (currentData && Array.isArray(currentData.devices) && currentData.devices.length > 0) {
+          renderDevices(currentData.devices);
+        }
+      }, 1000);
     });
   })();
 </script>

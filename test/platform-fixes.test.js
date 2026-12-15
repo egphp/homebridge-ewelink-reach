@@ -24,6 +24,7 @@ import {
 } from '../lib/license.js'
 import { FrigateMotionController, probeAirPlayStatusFlags } from '../lib/motion-automation.js'
 import Platform from '../lib/platform.js'
+import * as registryMod from '../lib/registry.js'
 import { loadMotionDeadlines, loadRegistry, saveMotionDeadlines } from '../lib/registry.js'
 
 const { HapStatusError, HAPStatus } = createRequire('/usr/local/lib/node_modules/homebridge/package.json')('@homebridge/hap-nodejs')
@@ -1140,6 +1141,258 @@ describe('Fix 13: Frigate motion auto-off deadlines survive a restart and follow
     } finally {
       p.shutdown()
       restore()
+    }
+  })
+})
+
+describe('Fix 14: Manual-off cooldown, post-auto-off IR settling, and live UI motion deadlines', () => {
+  it('manual OFF blocks Frigate re-triggering during manualOffCooldownSeconds (60s default) and resumes afterwards', () => {
+    let nowMs = 10_000_000
+    const triggers = []
+    const logs = []
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'tenda_cam4', devices: ['Reception left', 'Reception right'], timeoutMinutes: 60 }],
+      now: () => nowMs,
+      log: (line) => logs.push(line),
+      onTrigger: async (_rule, meta) => { triggers.push([meta.camera, nowMs]) },
+    })
+
+    // Initial motion turns lights ON
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    assert.equal(triggers.length, 1)
+
+    // User manually turns Reception right OFF, then 1.3s later Reception left OFF
+    nowMs += 30_000
+    ctl.noteManualOff((r) => r.camera === 'tenda_cam4', 'apple_home')
+    ctl.reconcile(() => true) // Reception left still ON for 1.3s — must NOT cancel manual-off cooldown!
+    nowMs += 1300
+    ctl.noteManualOff((r) => r.camera === 'tenda_cam4', 'apple_home')
+    ctl.reconcile(() => false)
+    assert.equal(ctl.state.get('tenda_cam4').deadlineMs, 0)
+
+    // 1.9s later (delayed RTSP exit frame + IR chair flash): MUST NOT turn back ON!
+    nowMs += 1900
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    ctl.handleWsMessage({
+      topic: 'events',
+      payload: JSON.stringify({
+        type: 'update',
+        before: { camera: 'tenda_cam4', label: 'person' },
+        after: { camera: 'tenda_cam4', label: 'person', active: true, stationary: false },
+      }),
+    })
+    assert.equal(triggers.length, 1, 'motion during 60s manual-off cooldown must not turn light back ON')
+    assert.equal(ctl.state.get('tenda_cam4').deadlineMs, 0)
+
+    // Still inside 60s window (58s after second OFF)
+    nowMs += 56_000
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    assert.equal(triggers.length, 1)
+
+    // After 60s manual-off cooldown expires, real person walking in triggers immediately
+    nowMs += 3000
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    assert.equal(triggers.length, 2, 'motion after cooldown must turn light ON')
+    assert.ok(logs.some((l) => l.includes('manual OFF — pausing motion turn-on for 60s')))
+    ctl.stop()
+  })
+
+  it('manual ON immediately cancels an active manual-off cooldown, and repeat motion logs timer reset rate-limited to 60s', () => {
+    let nowMs = 20_000_000
+    const triggers = []
+    const logs = []
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'tenda_cam4', devices: ['Reception left', 'Reception right'], timeoutMinutes: 60 }],
+      now: () => nowMs,
+      log: (line) => logs.push(line),
+      onTrigger: async (_rule, meta) => { triggers.push([meta.camera, nowMs]) },
+    })
+
+    ctl.noteManualOff((r) => r.camera === 'tenda_cam4', 'apple_home')
+    assert.ok(ctl.getStatus()[0].suppressUntilMs > nowMs)
+
+    // User manually turns light back ON 5s later -> cooldown cancelled & timer armed
+    nowMs += 5000
+    ctl.noteManualOn((r) => r.camera === 'tenda_cam4')
+    ctl.reconcile(() => true)
+    assert.equal(ctl.getStatus()[0].suppressUntilMs, null)
+    assert.equal(ctl.state.get('tenda_cam4').deadlineMs, nowMs + 3_600_000)
+
+    // Motion 10s later extends deadline silently without log spam
+    nowMs += 10_000
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    assert.equal(ctl.state.get('tenda_cam4').deadlineMs, nowMs + 3_600_000)
+    assert.equal(logs.filter((l) => l.includes('timer reset to 60m')).length, 0)
+
+    // Motion >= 60s after initial arm logs a visible timer reset line once
+    nowMs += 55_000
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    assert.equal(ctl.state.get('tenda_cam4').deadlineMs, nowMs + 3_600_000)
+    assert.equal(logs.filter((l) => l.includes('timer reset to 60m')).length, 1)
+    ctl.stop()
+  })
+
+  it('auto-off expiry avoids bogus mid-expire reconcile re-arm, suppresses 15s IR chair bounce, and retries in <=60s on partial OFF failure', async () => {
+    let nowMs = 30_000_000
+    const logs = []
+    const triggers = []
+    let leftOn = true
+    let rightOn = true
+    let failRightOff = false
+
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'tenda_cam4', devices: ['Reception left', 'Reception right'], timeoutMinutes: 60 }],
+      now: () => nowMs,
+      log: (line) => logs.push(line),
+      isRuleOn: () => leftOn || rightOn,
+      onTrigger: async () => { leftOn = true; rightOn = true; triggers.push(nowMs) },
+      onExpire: async () => {
+        // Simulate Reception left finishing OFF first while Reception right is still ON in flight
+        leftOn = false
+        ctl.reconcile(() => leftOn || rightOn)
+        if (!failRightOff) {
+          rightOn = false
+          ctl.reconcile(() => leftOn || rightOn)
+        }
+      },
+    })
+
+    ctl.reconcile(() => true)
+    logs.length = 0 // clear initial boot arm log
+    nowMs += 3_600_000
+    await ctl.handleTimerExpired('tenda_cam4')
+
+    assert.equal(leftOn, false)
+    assert.equal(rightOn, false)
+    assert.equal(logs.some((l) => l.includes('is ON without an armed timer')), false, 'must not emit spurious mid-expire re-arm log')
+    assert.equal(ctl.state.get('tenda_cam4').deadlineMs, 0)
+
+    // 6s later: IR cut-filter flash detects static foreground chair as active person -> suppressed!
+    nowMs += 6000
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '0' })
+    assert.equal(triggers.length, 0, '6s post-auto-off IR flash must not re-light')
+
+    // 16s after auto-off: real person walks in -> turns ON!
+    nowMs += 10_000
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '0' })
+    assert.equal(triggers.length, 1, 'real motion after 15s IR settle turns light ON')
+
+    // Now simulate Reception right failing to turn off on the next expiry -> retries in 60s
+    failRightOff = true
+    nowMs += 3_600_000
+    await ctl.handleTimerExpired('tenda_cam4')
+    assert.equal(rightOn, true)
+    assert.equal(ctl.state.get('tenda_cam4').deadlineMs, nowMs + 60_000, 'failed OFF must arm a 60s retry instead of stranding light ON')
+    ctl.stop()
+  })
+
+  it('Platform + Homebridge UI: Apple Home & wall-switch OFF arm manual-off cooldown, failed OFF reverts it, and UI exposes sanitized motion state', async () => {
+    const recLeft = plainDevice({ deviceId: 'rec-l', name: 'Reception left', uiid: 138, ip: '192.168.0.109', outlets: ['on'] })
+    const recRight = plainDevice({ deviceId: 'rec-r', name: 'Reception right', uiid: 138, ip: '192.168.0.178', outlets: ['on'] })
+    const real = {
+      start: LanControl.prototype.startMonitor,
+      sweep: LanControl.prototype.sweepMissing,
+      close: LanControl.prototype.close,
+      sendSwitch: LanControl.prototype.sendSwitch,
+      cloudStart: CloudLink.prototype.start,
+      cloudStop: CloudLink.prototype.stop,
+    }
+    let failLan = false
+    LanControl.prototype.startMonitor = async () => {}
+    LanControl.prototype.sweepMissing = async () => {}
+    LanControl.prototype.close = () => {}
+    LanControl.prototype.sendSwitch = async () => {
+      if (failLan) throw new Error('LAN timeout')
+    }
+    CloudLink.prototype.start = async () => false
+    CloudLink.prototype.stop = () => {}
+
+    const ruleCfg = {
+      camera: 'tenda_cam4',
+      devices: ['Reception left', 'Reception right'],
+      timeoutMinutes: 60,
+      tvGuard: { host: '192.168.0.132', credentials: 'SECRET-CREDS' },
+    }
+
+    const h = await makeHarness({
+      devices: [recLeft, recRight],
+      config: {
+        frigateUrl: 'http://127.0.0.1:1',
+        frigateInternalKey: 'SUPER-SECRET-KEY',
+        frigateMotionRules: [ruleCfg],
+      },
+      runtime: {
+        monitor: true,
+        fetchImpl: async () => { throw new Error('offline') },
+      },
+      prepare: (dir) => {
+        saveLicenseEnvelope(join(dir, 'lic.json'), signGrant())
+        writeFileSync(join(dir, 'config.json'), JSON.stringify({
+          platforms: [{
+            platform: 'eWeLink',
+            frigateInternalKey: 'SUPER-SECRET-KEY',
+            frigateMotionRules: [ruleCfg],
+          }],
+        }))
+      },
+    })
+
+    try {
+      const { p, dir } = h
+      const mdFile = join(dir, 'ewelink-reach', 'motion-deadlines.json')
+
+      // 1) Failed manual OFF when both switches remain ON must NOT leave cooldown stuck
+      failLan = true
+      await assert.rejects(
+        () => p.command(p.deviceById('rec-r'), 'single', false, { direction: 'internal', source: 'apple_home', actor: 'Apple Home' }),
+        assertCommunicationFailure,
+      )
+      assert.equal(p.frigateMotion.getStatus()[0].suppressUntilMs, null, 'failed OFF with lights still ON reverts cooldown')
+
+      // 2) Successful manual OFF from Apple Home arms 60s cooldown & blocks Frigate turn-on
+      failLan = false
+      await p.command(p.deviceById('rec-r'), 'single', false, { direction: 'internal', source: 'apple_home', actor: 'Apple Home' })
+      await p.command(p.deviceById('rec-l'), 'single', false, { direction: 'internal', source: 'apple_home', actor: 'Apple Home' })
+      assert.equal(p.deviceById('rec-r').outlets[0], 'off')
+      assert.equal(p.deviceById('rec-l').outlets[0], 'off')
+      assert.ok(p.frigateMotion.getStatus()[0].suppressUntilMs > Date.now() + 50_000)
+
+      p.frigateMotion.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+      await sleep(50)
+      assert.equal(p.deviceById('rec-l').outlets[0], 'off', 'Frigate motion 2s after Apple Home manual OFF must NOT turn light back ON')
+      assert.equal(p.deviceById('rec-r').outlets[0], 'off')
+
+      // 3) External wall-switch ON cancels cooldown immediately and arms deadline
+      p.apply('rec-l', { switches: [{ outlet: 0, switch: 'on' }] }, { transport: 'cloud', userAgent: 'device' })
+      assert.equal(p.frigateMotion.getStatus()[0].suppressUntilMs, null)
+      assert.ok(p.frigateMotion.state.get('tenda_cam4').deadlineMs > Date.now() + 59 * 60_000)
+
+      // 4) Dashboard data exposes motion deadlines + sanitized rules with zero secret leakage
+      const uiMod = await import('../homebridge-ui/server.js')
+      assert.equal(typeof uiMod.buildDashboardData, 'function')
+      assert.equal(typeof registryMod.loadMotionState, 'function')
+      const dash = uiMod.buildDashboardData(dir)
+      assert.equal(dash.rules.frigateMotionRules.length, 1)
+      assert.equal(dash.rules.frigateMotionRules[0].camera, 'tenda_cam4')
+      assert.equal(JSON.stringify(dash).includes('SECRET-CREDS'), false)
+      assert.equal(JSON.stringify(dash).includes('SUPER-SECRET-KEY'), false)
+      assert.ok(dash.motion.deadlines.tenda_cam4 > Date.now())
+      assert.deepEqual(registryMod.loadMotionState(mdFile).deadlines, dash.motion.deadlines)
+
+      // 5) External wall-switch OFF also arms manual-off cooldown
+      p.apply('rec-l', { switches: [{ outlet: 0, switch: 'off' }] }, { transport: 'cloud', userAgent: 'device' })
+      assert.ok(p.frigateMotion.getStatus()[0].suppressUntilMs > Date.now() + 50_000)
+      assert.equal(registryMod.loadMotionState(mdFile).meta.tenda_cam4.suppressReason, 'wall_switch')
+    } finally {
+      h.p.shutdown()
+      LanControl.prototype.startMonitor = real.start
+      LanControl.prototype.sweepMissing = real.sweep
+      LanControl.prototype.close = real.close
+      LanControl.prototype.sendSwitch = real.sendSwitch
+      CloudLink.prototype.start = real.cloudStart
+      CloudLink.prototype.stop = real.cloudStop
     }
   })
 })
