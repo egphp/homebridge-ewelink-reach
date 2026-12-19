@@ -81,7 +81,7 @@ Symptom: a light controlled by `frigateMotionRules` turns off on schedule and th
 2. **Known cause: static objects detected as `person`.**
    - When the light turns off, the camera switches to IR. The tiny `yolov9-t-320` model then sees the kitchen water jugs (tenda_cam2, ~1% of the frame, score 0.70–0.75) as a person.
    - In the reception (tenda_cam4), the picture on the cabinet and people on the TV show up the same way, at 1–3% of the frame.
-   - Frigate confirms the track (median score ≥ `threshold` 0.7) and publishes `<cam>/person` = 1. The plugin turns the light ON.
+   - Frigate confirms the track (median score ≥ `threshold` 0.7) and publishes `<cam>/person` = 1. The plugin (before 2026-12-20) turned the light ON; since 2026-12-20 it turns on only from an `events` update with `position_changes >= 1` (see item 5), so an object that never moves no longer lights the room.
    - The track then turns false-positive and the **event is deleted**. That is why `/api/events` and the DB show nothing at that time.
 3. **Fix in Frigate, not in the plugin (no guard/cooldown hacks).**
    - Use a per-camera `objects.filters.person.min_area` in `~/frigate/config/config.yaml` (repo `egphp/frigate`). Current values: tenda_cam2 `0.02`, tenda_cam4 `0.035`.
@@ -94,7 +94,8 @@ Symptom: a light controlled by `frigateMotionRules` turns off on schedule and th
    - The kitchen is NOT on motion (owner 2026-12-12: «المطبخ دايما منور بلاش مع الحركة»): its `tenda_cam2` rule was removed and `kitchen` is in `alwaysOnDevices`. Do not add it back.
    - Check: the last real active event + timeout should equal the off time.
 5. **Stationary objects must NEVER hold the timer open (2026-12-14).**
-   - `FrigateMotionController` listens to `<camera>/<label>/active` (moving objects only, ignoring total `<camera>/<label>` counts) and drops `events` updates where `after.stationary === true`, `after.active === false`, or `after.false_positive === true` (and `reviews` with `after.end_time != null`).
+   - `FrigateMotionController` turns lights on / resets the timer ONLY from `events` (`new`/`update`) for a watched camera + wanted label where `after.false_positive !== true`, `after.stationary !== true`, `after.active !== false` AND `Number(after.position_changes) >= 1` (the tracked object has actually moved since it appeared). The `<camera>/<label>/active` count only updates `objectCounts`/`motionActive` (holds presence while the timer is running); it never turns lights on. `reviews` never turn lights on. Total `<camera>/<label>` counts are ignored.
+   - Why (2026-12-20, reception `tenda_cam4` chair+backpack as `person` 0.86): when Frigate re-creates a static object's track (IR night flicker) the new track starts at `motionless_count` 0 and is reported active for ~10 s (`detect.stationary.threshold` 50 frames) before stationary, so `<cam>/person/active` went to 1 and lit the room with nobody there. `position_changes` stays 0 for an object that never moves; a real person reaches >= 1 within the first frames.
    - Do **not** set a short `detect.stationary.max_frames` on `person` in Frigate to "expire" a static chair: `NorfairTracker` deregistering a stationary chair causes it to be re-detected as a brand-new `active: true` `person` loop on any shadow/light change. Keeping it quietly absorbed as `stationary: true` by Frigate's `StationaryMotionClassifier` while the plugin ignores stationary updates breaks the loop completely.
    - `probeAirPlayStatusFlags()` uses `plutil -extract statusFlags raw -o - -` (not `-convert json`, which fails on tvOS `/info` binary plists containing `<data>` keys).
 6. **Manual-Off Cooldown, Post-Auto-Off IR Settling & Live UI Countdown (2026-12-15).**

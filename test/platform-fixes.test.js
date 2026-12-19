@@ -54,6 +54,19 @@ function signGrant({ bridgeId = TEST_BRIDGE_ID, issuedAt = new Date(), offlineDa
 const quietLog = () => Object.assign(() => {}, { info() {}, warn() {}, error() {} })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// A Frigate `events` update for a tracked object that has really moved (position_changes >= 1):
+// the only message that turns Frigate motion lights on.
+function moving(camera, label = 'person') {
+  return {
+    topic: 'events',
+    payload: JSON.stringify({
+      type: 'update',
+      before: { camera, label },
+      after: { camera, label, active: true, stationary: false, false_positive: false, position_changes: 1 },
+    }),
+  }
+}
+
 function assertCommunicationFailure(error) {
   assert.equal(error instanceof HapStatusError, true)
   assert.equal(error.hapStatus, -70402)
@@ -1158,7 +1171,7 @@ describe('Fix 14: Manual-off cooldown, post-auto-off IR settling, and live UI mo
     })
 
     // Initial motion turns lights ON
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    ctl.handleWsMessage(moving('tenda_cam4'))
     assert.equal(triggers.length, 1)
 
     // User manually turns Reception right OFF, then 1.3s later Reception left OFF
@@ -1173,25 +1186,18 @@ describe('Fix 14: Manual-off cooldown, post-auto-off IR settling, and live UI mo
     // 1.9s later (delayed RTSP exit frame + IR chair flash): MUST NOT turn back ON!
     nowMs += 1900
     ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
-    ctl.handleWsMessage({
-      topic: 'events',
-      payload: JSON.stringify({
-        type: 'update',
-        before: { camera: 'tenda_cam4', label: 'person' },
-        after: { camera: 'tenda_cam4', label: 'person', active: true, stationary: false },
-      }),
-    })
+    ctl.handleWsMessage(moving('tenda_cam4'))
     assert.equal(triggers.length, 1, 'motion during 60s manual-off cooldown must not turn light back ON')
     assert.equal(ctl.state.get('tenda_cam4').deadlineMs, 0)
 
     // Still inside 60s window (58s after second OFF)
     nowMs += 56_000
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    ctl.handleWsMessage(moving('tenda_cam4'))
     assert.equal(triggers.length, 1)
 
     // After 60s manual-off cooldown expires, real person walking in triggers immediately
     nowMs += 3000
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    ctl.handleWsMessage(moving('tenda_cam4'))
     assert.equal(triggers.length, 2, 'motion after cooldown must turn light ON')
     assert.ok(logs.some((l) => l.includes('manual OFF — pausing motion turn-on for 60s')))
     ctl.stop()
@@ -1220,13 +1226,13 @@ describe('Fix 14: Manual-off cooldown, post-auto-off IR settling, and live UI mo
 
     // Motion 10s later extends deadline silently without log spam
     nowMs += 10_000
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    ctl.handleWsMessage(moving('tenda_cam4'))
     assert.equal(ctl.state.get('tenda_cam4').deadlineMs, nowMs + 3_600_000)
     assert.equal(logs.filter((l) => l.includes('timer reset to 60m')).length, 0)
 
     // Motion >= 60s after initial arm logs a visible timer reset line once
     nowMs += 55_000
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    ctl.handleWsMessage(moving('tenda_cam4'))
     assert.equal(ctl.state.get('tenda_cam4').deadlineMs, nowMs + 3_600_000)
     assert.equal(logs.filter((l) => l.includes('timer reset to 60m')).length, 1)
     ctl.stop()
@@ -1269,14 +1275,12 @@ describe('Fix 14: Manual-off cooldown, post-auto-off IR settling, and live UI mo
 
     // 6s later: IR cut-filter flash detects static foreground chair as active person -> suppressed!
     nowMs += 6000
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '0' })
+    ctl.handleWsMessage(moving('tenda_cam4'))
     assert.equal(triggers.length, 0, '6s post-auto-off IR flash must not re-light')
 
     // 16s after auto-off: real person walks in -> turns ON!
     nowMs += 10_000
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '0' })
+    ctl.handleWsMessage(moving('tenda_cam4'))
     assert.equal(triggers.length, 1, 'real motion after 15s IR settle turns light ON')
 
     // Now simulate Reception right failing to turn off on the next expiry -> retries in 60s
@@ -1359,7 +1363,7 @@ describe('Fix 14: Manual-off cooldown, post-auto-off IR settling, and live UI mo
       assert.equal(p.deviceById('rec-l').outlets[0], 'off')
       assert.ok(p.frigateMotion.getStatus()[0].suppressUntilMs > Date.now() + 50_000)
 
-      p.frigateMotion.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+      p.frigateMotion.handleWsMessage(moving('tenda_cam4'))
       await sleep(50)
       assert.equal(p.deviceById('rec-l').outlets[0], 'off', 'Frigate motion 2s after Apple Home manual OFF must NOT turn light back ON')
       assert.equal(p.deviceById('rec-r').outlets[0], 'off')

@@ -2188,6 +2188,19 @@ describe('Cloud auto-reconnect toggle & Pairing Mode pause/resume', () => {
   })
 })
 
+// A Frigate `events` update for a tracked object that has really moved (position_changes >= 1):
+// the only message that turns Frigate motion lights on.
+function moving(camera, label = 'person') {
+  return {
+    topic: 'events',
+    payload: JSON.stringify({
+      type: 'update',
+      before: { camera, label },
+      after: { camera, label, active: true, stationary: false, false_positive: false, position_changes: 1 },
+    }),
+  }
+}
+
 describe('Frigate real-time motion lighting & Apple TV presence guard', () => {
   it('triggers instantly on motion, extends sliding timer on repeat motion, holds ON while TV is ON, and turns OFF when idle & TV OFF', async () => {
     const triggers = []
@@ -2205,14 +2218,12 @@ describe('Frigate real-time motion lighting & Apple TV presence guard', () => {
     })
 
     // 1) Kitchen motion triggers immediately and re-extends on second motion
-    ctl.handleWsMessage({ topic: 'tenda_cam2/person/active', payload: '1' })
-    ctl.handleWsMessage({ topic: 'tenda_cam2/person/active', payload: '0' })
+    ctl.handleWsMessage(moving('tenda_cam2'))
     assert.equal(triggers.length, 1)
     assert.deepEqual(triggers[0], ['tenda_cam2', ['kitchen']])
 
     // 2) Reception motion triggers immediately; TV is ON so it must NOT turn off at 120ms!
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
-    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '0' })
+    ctl.handleWsMessage(moving('tenda_cam4'))
     assert.equal(triggers.length, 2)
 
     await new Promise((r) => setTimeout(r, 170))
@@ -2250,15 +2261,15 @@ describe('Frigate lighting reacts to detected objects, not raw pixel motion', ()
     ctl.stop()
   })
 
-  it('<cam>/person/active count > 0 triggers and sets motionActive; 0 clears it', () => {
+  it('<cam>/person/active count > 0 sets motionActive without turning on; 0 clears it', () => {
     const { ctl, triggers, entry } = make()
     ctl.handleWsMessage({ topic: 'cam/person/active', payload: '1' })
-    assert.equal(triggers.length, 1)
+    assert.equal(triggers.length, 0, 'the count only holds presence, it never turns lights on')
     assert.equal(entry.motionActive, true)
-    assert.ok(entry.deadlineMs > 0)
+    assert.equal(entry.deadlineMs, 0)
     ctl.handleWsMessage({ topic: 'cam/person/active', payload: '0' })
     assert.equal(entry.motionActive, false)
-    assert.equal(triggers.length, 1)
+    assert.equal(triggers.length, 0)
     ctl.handleWsMessage({ topic: 'cam/person/active', payload: 'garbage' })
     assert.equal(entry.motionActive, false)
     ctl.stop()
@@ -2276,7 +2287,7 @@ describe('Frigate lighting reacts to detected objects, not raw pixel motion', ()
     ctl.stop()
   })
 
-  it('events: only active (non-stationary, non-false-positive, non-end) matching objects on a watched camera trigger', () => {
+  it('events: only active (non-stationary, non-false-positive, non-end) matching objects that moved (position_changes >= 1) on a watched camera trigger', () => {
     let nowMs = 1_000_000
     const triggers = []
     const ctl = new FrigateMotionController({
@@ -2290,35 +2301,36 @@ describe('Frigate lighting reacts to detected objects, not raw pixel motion', ()
       topic: 'events',
       payload: JSON.stringify({ type, before: { camera, label }, after: { camera, label, ...extraAfter } }),
     })
-    ctl.handleWsMessage(ev('new', 'car', { active: true, stationary: false }))
-    ctl.handleWsMessage(ev('end', 'person', { active: true, stationary: false }))
-    ctl.handleWsMessage(ev('new', 'person', { active: true, stationary: false }, 'other_cam'))
-    ctl.handleWsMessage(ev('update', 'person', { active: false, stationary: true }))
-    ctl.handleWsMessage(ev('update', 'person', { stationary: true }))
-    ctl.handleWsMessage(ev('update', 'person', { active: false }))
-    ctl.handleWsMessage(ev('new', 'person', { active: true, stationary: false, false_positive: true }))
+    ctl.handleWsMessage(ev('new', 'car', { active: true, stationary: false, position_changes: 1 }))
+    ctl.handleWsMessage(ev('end', 'person', { active: true, stationary: false, position_changes: 1 }))
+    ctl.handleWsMessage(ev('new', 'person', { active: true, stationary: false, position_changes: 1 }, 'other_cam'))
+    ctl.handleWsMessage(ev('update', 'person', { active: false, stationary: true, position_changes: 1 }))
+    ctl.handleWsMessage(ev('update', 'person', { stationary: true, position_changes: 1 }))
+    ctl.handleWsMessage(ev('update', 'person', { active: false, position_changes: 1 }))
+    ctl.handleWsMessage(ev('new', 'person', { active: true, stationary: false, false_positive: true, position_changes: 1 }))
+    ctl.handleWsMessage(ev('new', 'person', { active: true, stationary: false, position_changes: 0 }))
     assert.equal(triggers.length, 0)
     assert.equal(entry.deadlineMs, 0)
 
     // Active person triggers and arms deadline
-    ctl.handleWsMessage(ev('update', 'person', { active: true, stationary: false }))
+    ctl.handleWsMessage(ev('update', 'person', { active: true, stationary: false, position_changes: 1 }))
     assert.equal(triggers.length, 1)
     const armedDeadline = entry.deadlineMs
     assert.equal(armedDeadline, nowMs + 3_600_000)
 
     // 60s stationary heartbeat updates (e.g. a chair stuck as person) MUST NOT extend the deadline
     nowMs += 60_000
-    ctl.handleWsMessage(ev('update', 'person', { active: false, stationary: true, motionless_count: 300 }))
+    ctl.handleWsMessage(ev('update', 'person', { active: false, stationary: true, motionless_count: 300, position_changes: 1 }))
     assert.equal(entry.deadlineMs, armedDeadline, 'stationary update must not extend auto-off deadline')
 
     // Waking back up to active DOES extend the deadline
     nowMs += 60_000
-    ctl.handleWsMessage(ev('update', 'person', { active: true, stationary: false, motionless_count: 0 }))
+    ctl.handleWsMessage(ev('update', 'person', { active: true, stationary: false, motionless_count: 0, position_changes: 2 }))
     assert.equal(entry.deadlineMs, nowMs + 3_600_000, 'active update extends auto-off deadline')
     ctl.stop()
   })
 
-  it('reviews: only active (non-end, no end_time) objects containing a matching label trigger', () => {
+  it('reviews never turn lights on (no movement info; same tracked objects as events)', () => {
     const { ctl, triggers } = make()
     const rv = (type, objects, extraAfter = {}) => ({
       topic: 'reviews',
@@ -2330,31 +2342,91 @@ describe('Frigate lighting reacts to detected objects, not raw pixel motion', ()
     ctl.handleWsMessage(rv('new', []))
     assert.equal(triggers.length, 0)
     ctl.handleWsMessage(rv('new', ['car', 'person'], { end_time: null }))
-    assert.equal(triggers.length, 1)
+    ctl.handleWsMessage(rv('update', ['person'], { end_time: null }))
+    assert.equal(triggers.length, 0, 'a review alone must not turn lights on')
     ctl.stop()
   })
 
-  it('custom rule.objects (case-insensitive) triggers on <cam>/cat/active and not on person', () => {
+  it('custom rule.objects (case-insensitive) triggers on a moving cat and not on person', () => {
     const { ctl, triggers, entry } = make({ objects: ['Cat'] })
     assert.deepEqual(ctl.rules[0].objects, ['cat'])
+    ctl.handleWsMessage(moving('cam', 'person'))
     ctl.handleWsMessage({ topic: 'cam/person/active', payload: '1' })
     assert.equal(triggers.length, 0)
-    ctl.handleWsMessage({ topic: 'cam/cat/active', payload: '2' })
+    assert.equal(entry.motionActive, false, 'person count is ignored for a cat rule')
+    ctl.handleWsMessage(moving('cam', 'cat'))
     assert.equal(triggers.length, 1)
+    ctl.handleWsMessage({ topic: 'cam/cat/active', payload: '2' })
     assert.equal(entry.motionActive, true)
     ctl.stop()
   })
 
   it('two labels: motionActive stays true until every label active count is 0', () => {
     const { ctl, triggers, entry } = make({ objects: ['person', 'cat'] })
+    ctl.handleWsMessage(moving('cam', 'person'))
+    ctl.handleWsMessage(moving('cam', 'cat'))
+    assert.equal(triggers.length, 1, 'the second trigger is debounced by the turn-on cooldown')
     ctl.handleWsMessage({ topic: 'cam/person/active', payload: '1' })
     ctl.handleWsMessage({ topic: 'cam/cat/active', payload: '1' })
-    assert.equal(triggers.length, 1, 'the second trigger is debounced by the turn-on cooldown')
     ctl.handleWsMessage({ topic: 'cam/cat/active', payload: '0' })
     assert.equal(entry.motionActive, true, 'person is still actively present')
     ctl.handleWsMessage({ topic: 'cam/person/active', payload: '0' })
     assert.equal(entry.motionActive, false)
     assert.equal(triggers.length, 1, 'a 0 count never triggers')
+    ctl.stop()
+  })
+
+  it('a new track that has not moved yet (position_changes 0) never turns lights on; the first real move does', () => {
+    const { ctl, triggers, entry } = make()
+    const ev = (type, extraAfter) => ({
+      topic: 'events',
+      payload: JSON.stringify({
+        type,
+        before: { camera: 'cam', label: 'person', id: 'chair-1' },
+        after: { camera: 'cam', label: 'person', id: 'chair-1', ...extraAfter },
+      }),
+    })
+    // (a) Re-created track of a static chair: Frigate still calls it active for ~10 s.
+    ctl.handleWsMessage(ev('new', { active: true, stationary: false, false_positive: false, motionless_count: 0, position_changes: 0 }))
+    ctl.handleWsMessage(ev('update', { active: true, stationary: false, false_positive: false, motionless_count: 12, position_changes: 0 }))
+    ctl.handleWsMessage(ev('update', { active: true, stationary: false, false_positive: false }))
+    assert.equal(triggers.length, 0, 'an object that never moved must not turn lights on')
+    assert.equal(entry.deadlineMs, 0)
+    // (b) The same object really moves (Frigate bumps position_changes 0 -> 1).
+    ctl.handleWsMessage(ev('update', { active: true, stationary: false, false_positive: false, position_changes: 1 }))
+    assert.equal(triggers.length, 1, 'a tracked object that actually moved turns lights on')
+    assert.ok(entry.deadlineMs > 0)
+    ctl.stop()
+  })
+
+  it('count topic tenda_cam4/person/active only holds presence: motionActive true, no turn-on', () => {
+    const triggers = []
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'tenda_cam4', devices: ['Reception left', 'Reception right'], timeoutMinutes: 60 }],
+      frigateUrl: 'http://127.0.0.1:1',
+      onTrigger: async (_rule, meta) => { triggers.push(meta.camera) },
+    })
+    const entry = ctl.state.get('tenda_cam4')
+    ctl.handleWsMessage({ topic: 'tenda_cam4/person/active', payload: '1' })
+    assert.equal(triggers.length, 0, 'the active count alone must not turn lights on')
+    assert.equal(entry.deadlineMs, 0)
+    assert.equal(entry.motionActive, true)
+    ctl.stop()
+  })
+
+  it('recorded reception chair event (stationary, inactive, position_changes 0) never turns lights on', () => {
+    const triggers = []
+    const ctl = new FrigateMotionController({
+      rules: [{ camera: 'tenda_cam4', devices: ['Reception left', 'Reception right'], timeoutMinutes: 60 }],
+      frigateUrl: 'http://127.0.0.1:1',
+      onTrigger: async (_rule, meta) => { triggers.push(meta.camera) },
+    })
+    const after = { camera: 'tenda_cam4', label: 'person', score: 0.86, stationary: true, active: false, motionless_count: 2957, position_changes: 0, false_positive: false }
+    for (const type of ['new', 'update']) {
+      ctl.handleWsMessage({ topic: 'events', payload: JSON.stringify({ type, before: after, after }) })
+    }
+    assert.equal(triggers.length, 0)
+    assert.equal(ctl.state.get('tenda_cam4').deadlineMs, 0)
     ctl.stop()
   })
 

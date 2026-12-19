@@ -104,7 +104,7 @@ Configure directly in the **Homebridge Config UI** (with interactive settings + 
 
 ### Recent Highlights (`v1.0.9`)
 
-- **New — Frigate Motion Lighting & Apple TV Presence Guard (`v1.0.8`–`v1.0.9`):** Real-time WebSocket integration with Frigate NVR triggering on moving detected objects (`<camera>/<label>/active`, ignoring stationary false positives), persistent auto-off deadlines across Homebridge restarts, and native Apple TV AirPlay presence detection.
+- **New — Frigate Motion Lighting & Apple TV Presence Guard (`v1.0.8`–`v1.0.9`):** Real-time WebSocket integration with Frigate NVR turning lights on only for a tracked object that has actually moved (Frigate `events` with `position_changes >= 1`; the `<camera>/<label>/active` count only holds presence, and stationary false positives are ignored), persistent auto-off deadlines across Homebridge restarts, and native Apple TV AirPlay presence detection.
 - **New — Live Cloud Pairing Mode & Lightbulb Auto-Detection (`v1.0.7`):** Pause eWeLink Cloud or toggle `cloudAutoReconnect` live from the Homebridge Custom UI without restarting so you can pair new switches in the eWeLink app while local LAN stays active, plus automatic `Service.Lightbulb` detection (`tags.deviceIconType === 3`).
 - **Hardened — Atomic Storage, Cloud Watchdog & Offline Resilience (`v1.0.8`):** Crash-safe atomic writes for registry and licence files, per-`uiid` channel counts (no phantom gangs), 2-failure offline hysteresis (no false OFF automations), and Cloud WebSocket liveness watchdog.
 - **Smart Auto-Off Timers & Deleted-Device Sync (`v1.0.6`):** Per-switch and per-channel auto-off countdowns (`autoOffDevices`) from any toggle source plus automatic HomeKit cleanup when devices are deleted from eWeLink (`syncDeletedDevices`).
