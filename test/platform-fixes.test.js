@@ -1400,3 +1400,65 @@ describe('Fix 14: Manual-off cooldown, post-auto-off IR settling, and live UI mo
     }
   })
 })
+
+describe('Fix 17: a short cloud drop is confirmed before "No Response"', () => {
+  async function onlineSwitch() {
+    const { p } = await makeHarness({ devices: [plainDevice({ name: 'Master top', ip: '192.168.0.161', outlets: ['on'] })] })
+    p.offlineConfirmDelaysMs = [15, 15, 15]
+    const device = p.deviceById('dev-1')
+    Object.assign(device, { online: true, cloudOnline: true, lanOnline: true })
+    return { p, device }
+  }
+
+  it('keeps the button working when the switch answers again within the confirm window', async () => {
+    const { p, device } = await onlineSwitch()
+    let probes = 0
+    p.lan.probeReachable = async () => { probes += 1; return probes >= 3 }
+    p.apply('dev-1', { online: false }, { transport: 'cloud' })
+    await sleep(10)
+    assert.equal(device.online, true, 'one missed probe is not proof the switch is gone')
+    assert.equal(p.isDeviceReachable(device), true)
+    await sleep(90)
+    assert.equal(device.online, true)
+    assert.equal(probes, 3, 'probing stops at the first answer')
+    p.shutdown()
+  })
+
+  it('stops probing when the cloud reports the switch online again', async () => {
+    const { p, device } = await onlineSwitch()
+    let probes = 0
+    p.lan.probeReachable = async () => { probes += 1; return false }
+    p.apply('dev-1', { online: false }, { transport: 'cloud' })
+    await sleep(5)
+    p.apply('dev-1', { online: true }, { transport: 'cloud' })
+    await sleep(80)
+    assert.equal(device.online, true)
+    assert.equal(probes, 1)
+    p.shutdown()
+  })
+
+  it('still marks a really unplugged switch as No Response once every probe misses', async () => {
+    const { p, device } = await onlineSwitch()
+    p.lan.probeReachable = async () => false
+    p.apply('dev-1', { online: false }, { transport: 'cloud' })
+    await sleep(120)
+    assert.equal(device.online, false)
+    assert.equal(p.isDeviceReachable(device), false)
+    p.shutdown()
+  })
+})
+
+describe('Fix 18: mDNS on a Mac with several IPv4 aliases', () => {
+  it('does not log "already a member" every 5 seconds but keeps real warnings', async () => {
+    const { EventEmitter } = await import('node:events')
+    const lines = []
+    const lan = new LanControl({ log: (line) => lines.push(line) })
+    const mdns = Object.assign(new EventEmitter(), { query() {}, destroy() {} })
+    await lan.startMonitor(() => mdns)
+    lan.log = (line) => lines.push(line)
+    mdns.emit('warning', Object.assign(new Error('addMembership EADDRINUSE'), { code: 'EADDRINUSE', syscall: 'addMembership' }))
+    mdns.emit('warning', Object.assign(new Error('addMembership ENODEV'), { code: 'ENODEV', syscall: 'addMembership' }))
+    lan.close()
+    assert.deepEqual(lines, ['LAN mDNS warning: addMembership ENODEV'])
+  })
+})
