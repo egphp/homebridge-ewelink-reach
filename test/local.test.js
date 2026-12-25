@@ -130,10 +130,10 @@ describe('platform registration & Homebridge Verified metadata', () => {
     assert.equal(pkg.scripts?.install, undefined)
     assert.equal(pkg.scripts?.postinstall, undefined)
 
-    for (const token of ['homebridge-plugin', 'supports-hap', 'ewelink', 'sonoff', 'lan-mode', 'offline', 'cloud-fallback', 'homekit']) {
+    for (const token of ['homebridge-plugin', 'supports-hap', 'supports-matter', 'hoobs-plugin', 'ewelink', 'sonoff', 'lan-mode', 'offline', 'cloud-fallback', 'homekit']) {
       assert.equal(pkg.keywords.includes(token), true, `missing keyword ${token}`)
     }
-    assert.equal(pkg.keywords.includes('supports-matter'), false)
+    assert.equal(pkg.keywords.includes('supports-matter'), true)
     assert.equal(existsSync(join(root, 'assets/logo.png')), true)
     assert.equal(existsSync(join(root, 'LICENSE')), true)
     assert.equal(readme.includes('assets/logo.png'), true)
@@ -702,19 +702,33 @@ describe('On set handler', () => {
     }
   })
 
-  it('rejects an inactive subscription with a handled status and sends nothing', async () => {
+  it('allows Free Core manual Apple Home switching without a license key while blocking Pro automations', async () => {
     const handle = await onSetHandle({
       lan: async () => true,
       cloudUp: true,
       cloudUpdate: async () => true,
       license: null,
     })
-    await assert.rejects(() => handle.run(true), assertCommunicationFailure)
+    await handle.run(true)
+    assert.equal(handle.sends.length, 1)
+    assert.equal(handle.sends[0][0], 'lan')
+
+    handle.sends.length = 0
+    await assert.rejects(
+      () => handle.platform.command(handle.platform.devices[0], 'single', true, {
+        direction: 'internal',
+        source: 'frigate_motion',
+        actor: 'Frigate Motion (cam)',
+      }),
+      assertCommunicationFailure,
+    )
     assert.deepEqual(handle.sends, [])
   })
 })
 
-describe('Ed25519 v3 red-team anti-bypass & subscription gate', () => {
+describe('Ed25519 v3 red-team anti-bypass & Reach Pro automation gate', () => {
+  const proMotionOrigin = { direction: 'internal', source: 'frigate_motion', actor: 'Frigate Motion (cam)' }
+
   it('blocks config.json publicKeyPem/licensePath injection attempt (zero config bypass)', async () => {
     const { publicKey: attackerPub, privateKey: attackerPriv } = generateKeyPairSync('ed25519')
     const attackerPem = attackerPub.export({ type: 'spki', format: 'pem' })
@@ -745,14 +759,16 @@ describe('Ed25519 v3 red-team anti-bypass & subscription gate', () => {
       // Production Platform uses DEFAULT_PUBLIC_KEY (no runtime override)
       publicKeyPem: undefined,
     })
-    await assert.rejects(() => run.platform.command(door, 'single', true), assertCommunicationFailure)
+    assert.equal(run.platform.isProActive(), false)
+    await assert.rejects(() => run.platform.command(door, 'single', true, proMotionOrigin), assertCommunicationFailure)
     assert.deepEqual(run.sends, [])
   })
 
-  it('blocks omitted licenseKey in config.json even when a valid license.json exists on disk', async () => {
+  it('blocks Pro automations when licenseKey is omitted in config.json even if a valid license.json exists on disk', async () => {
     const validGrant = makeLifetimeGrant()
     const noKey = commandHarness(validGrant, new Date(), { licenseKey: '' })
-    await assert.rejects(() => noKey.platform.command(door, 'single', true), assertCommunicationFailure)
+    assert.equal(noKey.platform.isProActive(), false)
+    await assert.rejects(() => noKey.platform.command(door, 'single', true, proMotionOrigin), assertCommunicationFailure)
     assert.deepEqual(noKey.sends, [])
   })
 
@@ -764,7 +780,8 @@ describe('Ed25519 v3 red-team anti-bypass & subscription gate', () => {
     // Wrong bridgeId (copied license.json to another Mac/Pi)
     const otherBridge = makeLifetimeGrant(new Date(), { bridgeId: 'HB-000000000000000000000000' })
     const wrongBridgeRun = commandHarness(otherBridge)
-    await assert.rejects(() => wrongBridgeRun.platform.command(door, 'single', true), assertCommunicationFailure)
+    assert.equal(wrongBridgeRun.platform.isProActive(), false)
+    await assert.rejects(() => wrongBridgeRun.platform.command(door, 'single', true, proMotionOrigin), assertCommunicationFailure)
 
     // Tampered paidUntil or lifetime
     const edited = makeMonthGrant(new Date())
@@ -838,19 +855,23 @@ describe('Ed25519 v3 red-team anti-bypass & subscription gate', () => {
     assert.equal(readLicenseEnvelope(licPath).grant, null)
   })
 
-  it('keeps paid month active until paidUntil after cancel, then stops', async () => {
+  it('keeps paid Pro month active until paidUntil after cancel, then stops Pro automations while keeping Free Core manual switching active', async () => {
     const base = new Date('2026-01-15T00:00:00Z')
     const canceled = makeMonthGrant(base, {
       cancelAtPeriodEnd: true,
       offlineUntil: '2026-02-20T00:00:00Z',
     })
     const during = commandHarness(canceled, new Date('2026-02-01T00:00:00Z'))
-    assert.equal(await during.platform.command(door, 'single', true), undefined)
+    assert.equal(await during.platform.command(door, 'single', true, proMotionOrigin), undefined)
     assert.deepEqual(during.sends, ['lan'])
 
     const after = commandHarness(canceled, new Date('2026-03-01T00:00:00Z'))
-    await assert.rejects(() => after.platform.command(door, 'single', false), assertCommunicationFailure)
+    await assert.rejects(() => after.platform.command(door, 'single', false, proMotionOrigin), assertCommunicationFailure)
     assert.deepEqual(after.sends, [])
+
+    // Manual Free Core switching stays active even after Pro expires
+    assert.equal(await after.platform.command(door, 'single', false), undefined)
+    assert.deepEqual(after.sends, ['lan'])
   })
 
   it('verifies synced Ed25519 v3 grant from server and rejects forged server response', async () => {

@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import process from 'node:process'
+import net from 'node:net'
+import { arch, homedir, hostname, platform as osPlatform } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 
 import {
@@ -21,11 +23,28 @@ import {
 } from '../lib/history.js'
 import { kindOf } from '../lib/kinds.js'
 import {
+  controlAllowed,
+  DEFAULT_ANNUAL_CHECKOUT_URL,
+  DEFAULT_CHECKOUT_URL,
+  defaultBridgeIdPath,
+  defaultLicensePath,
+  isTrialLicenseKey,
+  isValidLicenseKeyFormat,
+  keyHashOf,
+  persistBridgeId,
+  readLicenseEnvelope,
+  readPersistedBridgeId,
+  saveLicenseEnvelope,
+  startTrialLicense,
+} from '../lib/license.js'
+import { PLUGIN_VERSION } from '../lib/platform.js'
+import {
   defaultMotionDeadlinesPath,
   defaultRegistryPath,
   loadMotionState,
   loadRegistry,
 } from '../lib/registry.js'
+import { buildRedactedDiagnostics, classifyWifiRssi } from '../lib/telemetry.js'
 
 const { env } = process
 const storagePath = env.HOMEBRIDGE_STORAGE_PATH || undefined
@@ -44,36 +63,78 @@ function sanitizePublicMotionRules(rawRules) {
     }))
 }
 
-export function readPublicRulesConfig(basePath) {
+function readRawPlatformConfig(basePath) {
   try {
     const cfgPath = join(basePath || join(homedir(), '.homebridge'), 'config.json')
     const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'))
-    const plat = (cfg?.platforms || []).find((p) => p?.platform === 'eWeLink') || {}
-    return {
-      alwaysOnDevices: Array.isArray(plat.alwaysOnDevices) ? plat.alwaysOnDevices : [],
-      autoOffDevices: Array.isArray(plat.autoOffDevices) ? plat.autoOffDevices : [],
-      autoOffMinutes: Number(plat.autoOffMinutes) > 0 ? Number(plat.autoOffMinutes) : 60,
-      frigateMotionRules: sanitizePublicMotionRules(plat.frigateMotionRules),
-      syncDeletedDevices: plat.syncDeletedDevices !== false,
-      cloudAutoReconnect: plat.cloudAutoReconnect !== false,
-    }
+    return (cfg?.platforms || []).find((p) => p?.platform === 'eWeLink') || {}
   } catch {
-    return {
-      alwaysOnDevices: [],
-      autoOffDevices: [],
-      autoOffMinutes: 60,
-      frigateMotionRules: [],
-      syncDeletedDevices: true,
-      cloudAutoReconnect: true,
-    }
+    return {}
+  }
+}
+
+export function readPublicRulesConfig(basePath) {
+  const plat = readRawPlatformConfig(basePath)
+  return {
+    alwaysOnDevices: Array.isArray(plat.alwaysOnDevices) ? plat.alwaysOnDevices : [],
+    autoOffDevices: Array.isArray(plat.autoOffDevices) ? plat.autoOffDevices : [],
+    autoOffMinutes: Number(plat.autoOffMinutes) > 0 ? Number(plat.autoOffMinutes) : 60,
+    overloadCutDevices: Array.isArray(plat.overloadCutDevices) ? plat.overloadCutDevices : [],
+    deviceOverrides: (plat.deviceOverrides && typeof plat.deviceOverrides === 'object' && !Array.isArray(plat.deviceOverrides))
+      ? plat.deviceOverrides
+      : {},
+    frigateMotionRules: sanitizePublicMotionRules(plat.frigateMotionRules),
+    syncDeletedDevices: plat.syncDeletedDevices !== false,
+    cloudAutoReconnect: plat.cloudAutoReconnect !== false,
+    diyMode: plat.diyMode !== false,
+  }
+}
+
+function resolveUiBridgeId(basePath = storagePath) {
+  const plat = readRawPlatformConfig(basePath)
+  const bridgeUser = plat?._bridge?.username || ''
+  const persisted = readPersistedBridgeId(defaultBridgeIdPath(basePath), bridgeUser)
+  if (persisted) return persisted
+  const envLic = readLicenseEnvelope(defaultLicensePath(basePath))
+  if (envLic.grant?.bridgeId && /^HB-[A-F0-9]{24}$/.test(envLic.grant.bridgeId)) {
+    return envLic.grant.bridgeId
+  }
+  const fp = createHash('sha256')
+    .update([hostname(), arch(), osPlatform(), basePath || join(homedir(), '.homebridge'), bridgeUser].join('|'), 'utf8')
+    .digest('hex')
+    .slice(0, 24)
+    .toUpperCase()
+  return `HB-${fp}`
+}
+
+function buildLicenseSummary(basePath = storagePath) {
+  const plat = readRawPlatformConfig(basePath)
+  const key = String(plat.licenseKey || '').trim().toUpperCase()
+  const envLic = readLicenseEnvelope(defaultLicensePath(basePath))
+  const bridgeId = resolveUiBridgeId(basePath)
+  const hasValidKey = isValidLicenseKeyFormat(key)
+  const proActive = hasValidKey && Boolean(envLic.grant) && controlAllowed(envLic.grant, new Date(), {
+    expectedKeyHash: keyHashOf(key),
+    expectedBridgeId: envLic.grant.bridgeId || bridgeId,
+    highWaterMs: envLic.highWaterMs || 0,
+  })
+  const isLifetime = proActive && envLic.grant?.lifetime === true
+  const isTrial = proActive && (envLic.grant?.plan === 'trial' || isTrialLicenseKey(key))
+  const tier = isLifetime ? 'lifetime' : (isTrial ? 'trial' : (proActive ? 'pro' : 'free'))
+  return {
+    tier,
+    isPro: proActive,
+    isLifetime,
+    isTrial,
+    paidUntil: envLic.grant?.paidUntil || null,
+    checkoutUrl: DEFAULT_CHECKOUT_URL,
+    annualCheckoutUrl: DEFAULT_ANNUAL_CHECKOUT_URL,
   }
 }
 
 function buildCloudStatus(rules, basePath = storagePath) {
   const controlPath = defaultCloudControlPath(basePath)
   const control = readCloudControl(controlPath)
-  // Runtime status comes from the plugin's own file (no write race with this UI);
-  // older plugin versions still keep it inside cloud-control.json.
   const runtime = readCloudStatus(defaultCloudStatusPath(basePath)) || control.runtime
   const now = Date.now()
   const effectivePaused = control.paused === true && (!control.pauseUntil || control.pauseUntil > now)
@@ -100,7 +161,7 @@ function handleCloudControl(payload = {}) {
 
   if (action === 'pause') {
     const mins = Number(payload?.minutes)
-    const pauseUntil = Number.isFinite(mins) && mins > 0 ? now + Math.round(mins * 60000) : null
+    const pauseUntil = Number(mins) > 0 && Number.isFinite(mins) ? now + Math.round(mins * 60000) : null
     writeCloudControl(controlPath, {
       paused: true,
       pausedAt: now,
@@ -139,6 +200,53 @@ function handleCloudControl(payload = {}) {
   throw new Error(`Unsupported cloud-control action: ${action || 'empty'}`)
 }
 
+function probeTcp8081(ip, timeoutMs = 850) {
+  return new Promise((resolve) => {
+    const started = Date.now()
+    const socket = net.connect({ host: ip, port: 8081 })
+    let settled = false
+    const finish = (ok) => {
+      if (settled) return
+      settled = true
+      const latencyMs = Date.now() - started
+      socket.removeAllListeners()
+      if (ok) {
+        try { socket.end() } catch { /* ignore */ }
+        setTimeout(() => { try { socket.destroy() } catch { /* ignore */ } }, 60).unref?.()
+      } else {
+        socket.destroy()
+      }
+      resolve({ ok, ip, latencyMs })
+    }
+    socket.setTimeout(timeoutMs)
+    socket.once('connect', () => finish(true))
+    socket.once('timeout', () => finish(false))
+    socket.once('error', () => finish(false))
+  })
+}
+
+async function handlePingDevice(payload = {}, customStoragePath = storagePath) {
+  const deviceId = String(payload?.deviceId || '').trim()
+  const devices = loadRegistry(defaultRegistryPath(customStoragePath))
+  const dev = devices.find((d) => d?.deviceId === deviceId)
+  if (!dev) return { ok: false, deviceId, reason: 'device_not_found' }
+  if (!dev.ip) return { ok: false, deviceId, ip: null, reason: 'no_lan_ip' }
+  const res = await probeTcp8081(dev.ip, 850)
+  return { ...res, deviceId }
+}
+
+async function handleStartTrial(customStoragePath = storagePath) {
+  const plat = readRawPlatformConfig(customStoragePath)
+  const bridgeUser = plat?._bridge?.username || ''
+  const bridgeId = resolveUiBridgeId(customStoragePath)
+  persistBridgeId(defaultBridgeIdPath(customStoragePath), bridgeUser, bridgeId)
+  const res = await startTrialLicense({ bridgeId, version: PLUGIN_VERSION })
+  if (res.ok && res.active && res.grant && res.licenseKey) {
+    saveLicenseEnvelope(defaultLicensePath(customStoragePath), res.grant, Date.now())
+  }
+  return res
+}
+
 export function buildDashboardData(customStoragePath = storagePath) {
   const nowMs = Date.now()
   const registryPath = defaultRegistryPath(customStoragePath)
@@ -146,7 +254,8 @@ export function buildDashboardData(customStoragePath = storagePath) {
   const motionPath = defaultMotionDeadlinesPath(customStoragePath)
   const rules = readPublicRulesConfig(customStoragePath)
   const motion = loadMotionState(motionPath)
-  const devices = loadRegistry(registryPath).filter((d) => d && d.uiid !== 168 && d.uiid !== 66)
+  const license = buildLicenseSummary(customStoragePath)
+  const devices = loadRegistry(registryPath).filter((d) => d && kindOf(d.uiid, d) !== 'hub')
 
   let events = loadHistory(historyPath, nowMs, HISTORY_WINDOW_MS)
   if (events.length === 0 && customStoragePath) {
@@ -157,36 +266,54 @@ export function buildDashboardData(customStoragePath = storagePath) {
   }
 
   const paired = loadHapPairedPermissions(customStoragePath)
-  const deviceRows = devices.map((d) => ({
-    deviceId: d.deviceId,
-    name: d.name,
-    kind: kindOf(d.uiid),
-    model: d.model || `UIID ${d.uiid}`,
-    ip: d.ip || null,
-    online: d.online !== false,
-    cloudOnline: typeof d.cloudOnline === 'boolean' ? d.cloudOnline : null,
-    lanOnline: typeof d.lanOnline === 'boolean' ? d.lanOnline : null,
-    offlineReason: d.offlineReason || null,
-    lastSeenAt: d.lastSeenAt || null,
-    outlets: Array.isArray(d.outlets) ? d.outlets : [],
-    channels: d.channels || 1,
-    names: d.names && typeof d.names === 'object' ? d.names : {},
-    autoOffDeadlines: d.autoOffDeadlines && typeof d.autoOffDeadlines === 'object' ? d.autoOffDeadlines : null,
-  }))
+  const deviceRows = devices.map((d) => {
+    const rssi = d.netHealth?.rssi ?? d.rssi ?? null
+    return {
+      deviceId: d.deviceId,
+      name: d.name,
+      uiid: d.uiid ?? null,
+      kind: kindOf(d.uiid, d),
+      model: d.model || `UIID ${d.uiid}`,
+      diy: Boolean(d.diy),
+      ip: d.ip || null,
+      online: d.online !== false,
+      cloudOnline: typeof d.cloudOnline === 'boolean' ? d.cloudOnline : null,
+      lanOnline: typeof d.lanOnline === 'boolean' ? d.lanOnline : null,
+      offlineReason: d.offlineReason || null,
+      lastSeenAt: d.lastSeenAt || null,
+      outlets: Array.isArray(d.outlets) ? d.outlets : [],
+      channels: d.channels || 1,
+      names: d.names && typeof d.names === 'object' ? d.names : {},
+      autoOffDeadlines: d.autoOffDeadlines && typeof d.autoOffDeadlines === 'object' ? d.autoOffDeadlines : null,
+      rssi,
+      signalQuality: d.netHealth?.signalQuality || classifyWifiRssi(rssi),
+      avgLatencyMs: d.netHealth?.avgLatencyMs ?? d.netHealth?.lastLatencyMs ?? null,
+      lossPct: d.netHealth?.lossPct ?? null,
+      telemetry: d.telemetry || null,
+      temperatureC: d.temperatureC ?? null,
+      humidityPct: d.humidityPct ?? null,
+    }
+  })
 
   const newestFirst = [...events].sort((a, b) => b.ts - a.ts)
   const offlineCount = deviceRows.filter((d) => !d.online).length
+  const weakSignalCount = deviceRows.filter((d) => d.signalQuality === 'weak' || (typeof d.lossPct === 'number' && d.lossPct >= 25)).length
+  const totalPowerW = Math.round(deviceRows.reduce((acc, d) => acc + (Number(d.telemetry?.powerW) || 0), 0) * 10) / 10
   const internalCount = newestFirst.filter((e) => e.direction === 'internal').length
   const externalCount = newestFirst.filter((e) => e.direction === 'external').length
 
   return {
+    version: PLUGIN_VERSION,
     windowHours: 48,
     generatedAt: new Date(nowMs).toISOString(),
     pairedCount: Object.keys(paired).length,
+    license,
     summary: {
       totalDevices: deviceRows.length,
       onlineDevices: deviceRows.length - offlineCount,
       offlineDevices: offlineCount,
+      weakSignalDevices: weakSignalCount,
+      totalPowerW,
       totalEvents: newestFirst.length,
       internalEvents: internalCount,
       externalEvents: externalCount,
@@ -199,53 +326,56 @@ export function buildDashboardData(customStoragePath = storagePath) {
   }
 }
 
+export function buildDiagnosticsPayload(customStoragePath = storagePath) {
+  const dash = buildDashboardData(customStoragePath)
+  return buildRedactedDiagnostics({
+    version: PLUGIN_VERSION,
+    bridgeId: resolveUiBridgeId(customStoragePath),
+    cloud: dash.cloud,
+    summary: dash.summary,
+    rules: dash.rules,
+    devices: dash.devices,
+    events: dash.events,
+  })
+}
+
 const isDirectEntry = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href
 
 if (isDirectEntry) {
-  process.on('message', (request) => {
+  process.on('message', async (request) => {
     if (!request || typeof request !== 'object' || request.action !== 'request') return
     const { requestId, path } = request
     const body = request.body !== undefined ? request.body : request.payload
+    const reply = (success, data) => {
+      process.send?.({
+        action: 'response',
+        payload: { requestId, success, data },
+      })
+    }
     try {
       if (path === '/dashboard' || path === '/history') {
-        process.send?.({
-          action: 'response',
-          payload: {
-            requestId,
-            success: true,
-            data: buildDashboardData(),
-          },
-        })
+        reply(true, buildDashboardData())
         return
       }
       if (path === '/cloud-control') {
-        process.send?.({
-          action: 'response',
-          payload: {
-            requestId,
-            success: true,
-            data: handleCloudControl(body),
-          },
-        })
+        reply(true, handleCloudControl(body))
         return
       }
-      process.send?.({
-        action: 'response',
-        payload: {
-          requestId,
-          success: false,
-          data: { message: `Unknown route: ${path}` },
-        },
-      })
+      if (path === '/ping-device') {
+        reply(true, await handlePingDevice(body))
+        return
+      }
+      if (path === '/start-trial') {
+        reply(true, await handleStartTrial())
+        return
+      }
+      if (path === '/diagnostics') {
+        reply(true, buildDiagnosticsPayload())
+        return
+      }
+      reply(false, { message: `Unknown route: ${path}` })
     } catch (error) {
-      process.send?.({
-        action: 'response',
-        payload: {
-          requestId,
-          success: false,
-          data: { message: error?.message || 'Internal UI server error' },
-        },
-      })
+      reply(false, { message: error?.message || 'Internal UI server error' })
     }
   })
 

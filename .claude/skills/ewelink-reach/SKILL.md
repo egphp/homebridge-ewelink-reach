@@ -1,6 +1,6 @@
 ---
 name: ewelink-reach
-description: Architecture, anti-bypass Ed25519 v3 licensing, Paymob $4/month subscription sync, Apple Home zero-breakage rules, HAP name self-healing, and npm/GitHub release runbook for homebridge-ewelink-reach. Load before modifying plugin code, egphp.com licensing/admin endpoints, or publishing updates.
+description: Architecture, Free Core + zero-tracking Ed25519 v3 Reach Pro licensing ($1.99/mo & $12/yr + 14d trial), Homebridge 2 Matter 1.3 + Energy, Scrypted companion, Apple Home zero-breakage rules, and npm/GitHub release runbook for homebridge-ewelink-reach. Load before modifying plugin code, egphp.com licensing/admin endpoints, or publishing updates.
 ---
 
 # eWeLink Reach (`homebridge-ewelink-reach`) — Project Skill
@@ -14,13 +14,14 @@ description: Architecture, anti-bypass Ed25519 v3 licensing, Paymob $4/month sub
 - **Git Remotes (Always Push Both + Tags)**:
   - `origin` (Private): `https://github.com/egphp/homebridge-ewelink-local.git`
   - `public` (Public for Homebridge Verified): `https://github.com/egphp/homebridge-ewelink-reach.git`
-- **npm Package**:
-  - `homebridge-ewelink-reach` (`package.json` `"files"` allowlists only `lib/`, `homebridge-ui/`, `assets/`, `config.schema.json`, `README.md`, `LICENSE`)
+- **npm Packages**:
+  - Homebridge / HOOBS: `homebridge-ewelink-reach` (`package.json` `"files"` allowlists only `lib/`, `homebridge-ui/`, `assets/`, `config.schema.json`, `README.md`, `LICENSE`)
+  - Scrypted NVR Companion: `@ewelink-reach/scrypted` (`/Users/michaeltawfik/dev/scrypted-ewelink-reach` -> `https://github.com/egphp/scrypted-ewelink-reach`)
 - **Server (`egphp.com` — `/home/egphp/public_html`)**:
   - Ed25519 keypair: `/home/egphp/secrets/ewelink-reach-ed25519.key` (`0600`, private, server-only) & `.pub`
-  - License & store engine: `inc/account/thabit.php` (tables: `thabit_subs`, `thabit_bridges`, `thabit_logs`, `thabit_support`)
-  - Public JSON API: `account/api/ewelink-license.php` (`verify`, `stop_renewal`, `support`, `pubkey`)
-  - Pricing & Paymob Plan: `inc/pricing.php` (`ewelink-reach-pro`, `$4/mo` = `210 EGP`), `inc/paymob-plans.json` (**Plan `#13535`**)
+  - License & store engine: `inc/account/thabit.php` (tables: `thabit_subs`, `thabit_trials`, `thabit_bridges`, `thabit_logs`, `thabit_support`)
+  - Public JSON API: `account/api/ewelink-license.php` (`verify`, `start_trial`, `stop_renewal`, `support`, `pubkey`)
+  - Pricing & Paymob Plans: `inc/pricing.php` (`ewelink-reach-pro` `$1.99/mo` = `110 EGP` **Plan `#13535`**; `ewelink-reach-pro-year` `$12/yr` = `630 EGP` **Plan `#13944`**), `inc/paymob-plans.json`
   - Paymob & Lifecycle Hooks: `inc/account/orders.php` (`ACCOUNT_LICENCE_FAMILIES` includes `'ewelink'`), `inc/account/handlers/provision.php`, `inc/account/paymob.php`, `account/hooks/paymob.php`, `account/order-view.php`, `account/service-view.php`
   - Admin Console Tab: `admin/_navigation.php`, `admin/account.php?tab=thabit`, `admin/thabit-tab.php`
 
@@ -37,8 +38,12 @@ description: Architecture, anti-bypass Ed25519 v3 licensing, Paymob $4/month sub
 5. **13-Digit Monotonic Sequence Invariant**: Both `LanControl` and `CloudLink` MUST emit strictly **13-digit** monotonic `nextSequence()` strings (`now > lastSeq ? now : lastSeq + 1`). Never append extra digits (`>13` digits causes `HTTP 500: Failed to exec handler` on `MINIR4` / BL602 switches and `504` timeouts on CoolKit WS).
 6. **Live Cloud Pairing Mode, Auto-Reconnect & eWeLink Lightbulb Sync (`v1.0.7`)**: `CloudLink` supports `autoReconnect` (config `cloudAutoReconnect`), `pause()`, and `resume()` controlled live without restart via `ewelink-reach/cloud-control.json` (`lib/cloud-control.js`, polled every 2s by `Platform.pollCloudControl()`, written by `homebridge-ui/server.js` which MUST read `request.body ?? request.payload`). Non-switch hubs (`uiid` `66`/`168`, `kindOf(uiid) === 'hub'`) are excluded while newly paired switches/sensors attach their primary HAP service (`Service.Lightbulb` + `Categories.LIGHTBULB` when CoolKit `tags.deviceIconType === 3`, else `Service.Switch`) and `SerialNumber` BEFORE `registerPlatformAccessories`, never mutating already-cached Apple Home accessories.
 
-### B. Ed25519 v3 Anti-Bypass & Paymob Policy
-1. **Zero `config.json` Override Surface**: Never read `publicKeyPem`, `licensePath`, `licenseApiUrl`, or `fetchImpl` from `this.config`. Tests pass overrides strictly via `new Platform(log, config, api, _runtime)`.
+### B. Free Core + Zero-Tracking Ed25519 v3 Anti-Bypass & Paymob Policy (`v1.1.0+`)
+1. **Free Core + Pro Tiering & Zero Tracking**:
+   - Manual LAN/Cloud/DIY/HAP/Matter switching and 100+ UIID / simulation control are **100% Free Core** (`authorizeCoreCommand`, zero traffic to `egphp.com` when `licenseKey` is empty).
+   - Pro automations (`PRO_AUTOMATION_SOURCES`: `frigate_motion`, `auto_off`, `always_on`, `overload_cut`, plus UI CSV export) require a verified Ed25519 v3 Reach Pro or 14-day hardware-bound Trial grant (`REACH-TRIAL-...`).
+   - `syncLicense()` sends **strictly** `{ action: 'verify', licenseKey, bridgeId, version }` — NEVER re-introduce `username`, `bridgeName`, `deviceCount`, `pinnedIps`, or `events` (triggers Homebridge Verified manual review holds).
+2. **Zero `config.json` Override Surface**: Never read `publicKeyPem`, `licensePath`, `licenseApiUrl`, or `fetchImpl` from `this.config`. Tests pass overrides strictly via `new Platform(log, config, api, _runtime)`.
 2. **Strict v3 Grant Contract**:
    - Requires `v === 3`, concrete `bridgeId` (`HB-<24-hex>`, never `'*'`), `keyHash === keyHashOf(config.licenseKey)`, bounded `offlineUntil`, and valid 64-byte Ed25519 signature.
    - Server enforces **Bridge Seat Limits** (`2` bridges for paid monthly `REACH-PRO`, `3` for admin `REACH-LIFE`, unlimited for `REACH-OWN`) and blocks cross-customer `bridgeId` hijacking.

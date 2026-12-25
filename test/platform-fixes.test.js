@@ -386,11 +386,12 @@ describe('Fix 4: clock high-water reset after a successful online check', () => 
     })
     p.license = grant
     p.highWaterMs = now.getTime() + 60 * DAY // clock once jumped 60 days forward
-    assert.equal(p.mintCommandCapability('dev-1'), null, 'locked out by the stale floor')
+    assert.equal(p.mintCommandCapability('dev-1', now, { requirePro: true }), null, 'Pro locked out by the stale floor')
+    assert.notEqual(p.mintCommandCapability('dev-1', now, { requirePro: false }), null, 'Free Core stays unlocked')
     await p.refreshLicense()
     assert.ok(p.highWaterMs <= now.getTime() + 1000, 'floor reset to server time')
     assert.ok(readLicenseEnvelope(join(dir, 'license.json')).highWaterMs <= now.getTime() + 1000)
-    assert.notEqual(p.mintCommandCapability('dev-1'), null, 'commands work again')
+    assert.notEqual(p.mintCommandCapability('dev-1', now, { requirePro: true }), null, 'Pro commands work again')
     p.shutdown()
   })
 })
@@ -548,7 +549,7 @@ describe('Fix 5: stable bridge id & license refresh on a refused command', () =>
     assert.equal(readLicenseEnvelope(path).state, 'ok')
   })
 
-  it('a command refused for a missing grant triggers one license refresh, rate-limited to once per 5 minutes', async () => {
+  it('a Pro automation command refused for a missing grant triggers one license refresh, rate-limited to once per 5 minutes', async () => {
     const { platform } = commandHarness({ cloudUp: true, lan: async () => true, cloud: async () => {} })
     let fetches = 0
     platform.runtime.fetchImpl = async () => {
@@ -556,14 +557,15 @@ describe('Fix 5: stable bridge id & license refresh on a refused command', () =>
       throw new Error('ENOTFOUND')
     }
     platform.license = null
-    await assert.rejects(() => platform.command({ deviceId: 'd', name: 'D', uiid: 1, channels: 1 }, 'single', true), assertCommunicationFailure)
+    const proOrigin = { direction: 'internal', source: 'auto_off', actor: 'Auto-Off Timer' }
+    await assert.rejects(() => platform.command({ deviceId: 'd', name: 'D', uiid: 1, channels: 1 }, 'single', false, proOrigin), assertCommunicationFailure)
     await sleep(20)
     assert.equal(fetches, 1)
-    await assert.rejects(() => platform.command({ deviceId: 'd', name: 'D', uiid: 1, channels: 1 }, 'single', true), assertCommunicationFailure)
+    await assert.rejects(() => platform.command({ deviceId: 'd', name: 'D', uiid: 1, channels: 1 }, 'single', false, proOrigin), assertCommunicationFailure)
     await sleep(20)
     assert.equal(fetches, 1, 'cooldown holds')
     platform.lastLicenseRefreshRequestAt = Date.now() - 6 * 60 * 1000
-    await assert.rejects(() => platform.command({ deviceId: 'd', name: 'D', uiid: 1, channels: 1 }, 'single', true), assertCommunicationFailure)
+    await assert.rejects(() => platform.command({ deviceId: 'd', name: 'D', uiid: 1, channels: 1 }, 'single', false, proOrigin), assertCommunicationFailure)
     await sleep(20)
     assert.equal(fetches, 2)
   })

@@ -1,10 +1,10 @@
 {
   "name": "homebridge-ewelink-reach",
-  "displayName": "eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink",
+  "displayName": "eWeLink Reach — Offline LAN, Matter & Cloud for Sonoff / eWeLink",
   "alias": "eWeLink",
   "type": "module",
-  "version": "1.0.9",
-  "description": "Zero-outage Homebridge plugin for eWeLink & Sonoff switches. Instant offline LAN control when internet drops, automatic cloud fallback when online, pinned static IPs with auto-discovery, and seamless drop-in Apple Home migration.",
+  "version": "1.1.0",
+  "description": "Zero-outage HomeKit & Matter 1.3 Homebridge plugin for Sonoff & eWeLink devices. Free offline-first AES-128-CBC LAN + DIY control (including BL602/MINIR4 & R5 remotes), real-time LAN power metering, Cloud fallback, and optional Pro AI camera lighting & 48h forensic console.",
   "author": "EGPHP <m@egphp.com> (https://egphp.com)",
   "license": "MIT",
   "main": "lib/index.js",
@@ -27,17 +27,22 @@
   },
   "funding": {
     "type": "individual",
-    "url": "https://egphp.com/account/checkout.php?plan=ewelink-reach-pro"
+    "url": "https://egphp.com/account/checkout.php?plan=ewelink-reach-pro-year"
   },
   "engines": {
-    "node": "^20.18.0 || ^22.10.0 || ^24.0.0 || ^26.0.0",
+    "node": "^22.12.0 || ^24.0.0 || ^26.0.0",
     "homebridge": "^1.8.0 || ^2.0.0"
   },
   "keywords": [
     "homebridge-plugin",
+    "hoobs-plugin",
     "supports-hap",
+    "supports-matter",
+    "matter",
+    "energy-monitoring",
     "ewelink",
     "sonoff",
+    "diy-mode",
     "homekit",
     "apple-home",
     "lan-mode",
@@ -48,7 +53,7 @@
     "smart-home",
     "switch",
     "mdns",
-    "iot",
+    "frigate",
     "ewelink-reach"
   ],
   "dependencies": {

@@ -3,8 +3,8 @@
   "pluginType": "platform",
   "singular": true,
   "customUi": true,
-  "headerDisplay": "**eWeLink Reach** keeps your eWeLink & Sonoff switches working **100% locally on LAN even when the internet is down**, with automatic Cloud fallback when online. Drop-in compatible with existing Apple Home rooms & automations. [Subscribe ($4/month via Paymob)](https://egphp.com/account/checkout.php?plan=ewelink-reach-pro)",
-  "footerDisplay": "Need help or manage your subscription? Visit [egphp.com/account](https://egphp.com/account/services.php). Cancellations always stay active until the end of your paid month.",
+  "headerDisplay": "**eWeLink Reach** keeps your Sonoff & eWeLink devices working **100% locally on LAN & DIY Mode (HomeKit HAP + Homebridge 2 Matter 1.3)** even when the internet is down, with automatic Cloud fallback when online. Core LAN + Cloud device control is **100% free forever**; optional **Reach Pro** ($1.99/mo or $12/yr · 14-day free trial above) unlocks AI Camera Motion Lighting, Always-On / Auto-Off / Overload Guards & CSV Forensic Export.",
+  "footerDisplay": "Manage optional Reach Pro subscriptions at [egphp.com/account](https://egphp.com/account/services.php). Zero analytics or user tracking — Free Core makes zero requests to egphp.com.",
   "schema": {
     "type": "object",
     "required": [
@@ -16,16 +16,10 @@
         "type": "string",
         "default": "eWeLink"
       },
-      "licenseKey": {
-        "title": "eWeLink Reach License Key",
-        "type": "string",
-        "placeholder": "REACH-PRO-XXXX-XXXX-XXXX-XXXX",
-        "description": "Your license key from egphp.com ($4/month). Verified once online and cached as an offline Ed25519 grant so LAN control works with zero internet."
-      },
       "username": {
-        "title": "eWeLink Account (Email or Phone)",
+        "title": "eWeLink Account (Email or Phone — Optional for DIY / Cached LAN)",
         "type": "string",
-        "description": "Used for initial device/LAN-key sync and automatic Cloud fallback when online."
+        "description": "Used for initial device/LAN-key sync and automatic Cloud fallback when online. Leave empty if using Sonoff DIY Mode only."
       },
       "password": {
         "title": "eWeLink Password",
@@ -49,11 +43,43 @@
           { "title": "China (cn-apia.coolkit.cn)", "enum": ["cn-apia.coolkit.cn"] }
         ]
       },
+      "homes": {
+        "title": "Filter Specific eWeLink Homes (Optional)",
+        "type": "array",
+        "description": "Leave empty to sync all Homes in your eWeLink account, or list specific Home names / family IDs (e.g. Main Home, Vacation Home).",
+        "items": {
+          "type": "string"
+        }
+      },
       "cloudAutoReconnect": {
         "title": "Auto-Reconnect eWeLink Cloud on Disconnect",
         "type": "boolean",
         "default": true,
         "description": "Automatically reconnect to eWeLink Cloud if the session drops. Turn OFF (or click Pause Cloud above) while pairing new devices in the eWeLink mobile app so the plugin will not log you out. Local LAN control stays active."
+      },
+      "diyMode": {
+        "title": "Auto-Discover Sonoff DIY Mode Devices on Local LAN",
+        "type": "boolean",
+        "default": true,
+        "description": "Automatically discovers and controls unencrypted Sonoff DIY Mode switches/dimmers on local port 8081 with zero eWeLink Cloud credentials."
+      },
+      "enableMatter": {
+        "title": "Publish Native Matter 1.3 Accessories on Matter-Enabled Bridges",
+        "type": "boolean",
+        "default": true,
+        "description": "When Matter is enabled on this Homebridge v2+ bridge, registers native Matter accessories (including real-time Electrical Power & Energy Measurement for POW/S31/DUALR3 and GenericSwitch gestures for R5/S-Mate remotes)."
+      },
+      "deviceOverrides": {
+        "title": "Accessory Role Simulations (Garage, Valve, Lock, Blind, Fan, Light, Outlet)",
+        "type": "object",
+        "description": "Map device/channel names or IDs to a HomeKit/Matter role: switch, light, outlet, fan, valve, garage, lock, or blind.",
+        "additionalProperties": { "type": "string" }
+      },
+      "licenseKey": {
+        "title": "Reach Pro / 14-Day Trial Key (Optional — Free Core Needs No Key)",
+        "type": "string",
+        "placeholder": "Leave empty for Free Core, or REACH-PRO-XXXX-XXXX-XXXX-XXXX",
+        "description": "Optional Reach Pro key ($1.99/mo or $12/yr, or click Start 14-Day Free Trial above) unlocking Frigate AI Motion Lighting, Always-On / Auto-Off / Overload Guards, and CSV Export. Verified offline via Ed25519 with zero user tracking."
       },
       "ipMap": {
         "title": "Pinned Local Switch IPs (Optional)",
@@ -76,7 +102,7 @@
         "description": "Maximum wait for local LAN reply before falling back to Cloud (capped under HomeKit's 3s warning threshold)."
       },
       "alwaysOnDevices": {
-        "title": "Always-On Switches (Auto-Restore to ON)",
+        "title": "Always-On Switches (Auto-Restore to ON · Reach Pro)",
         "type": "array",
         "description": "Device names or eWeLink Device IDs (e.g. Bathroom, kitchen) that must stay ON at all times and automatically turn back ON if switched OFF.",
         "items": {
@@ -85,9 +111,9 @@
         }
       },
       "autoOffDevices": {
-        "title": "Auto-Off Switches (Turn OFF Automatically After Timer)",
+        "title": "Auto-Off Switches (Turn OFF Automatically After Timer · Reach Pro)",
         "type": "array",
-        "description": "Device or channel names (e.g. Trace living, Trace bedroom, or Trace living@30m) that automatically turn OFF after the configured duration whenever switched ON from the wall, Apple Home, or eWeLink.",
+        "description": "Device or channel names (e.g. Trace living, Trace bedroom, or Water Heater@20m) that automatically turn OFF after the configured duration whenever switched ON from the wall, Apple Home, or eWeLink.",
         "items": {
           "type": "string",
           "placeholder": "Trace living"
@@ -101,17 +127,26 @@
         "maximum": 1440,
         "description": "Default countdown in minutes before switches listed in Auto-Off Switches automatically turn OFF (default: 60 minutes = 1 hour)."
       },
+      "overloadCutDevices": {
+        "title": "Thermal / Watt Overload Safety Cut-Off (Reach Pro)",
+        "type": "array",
+        "description": "Automatically cut power over local LAN when a metering plug (POW/S31/DUALR3) exceeds a Watt threshold (e.g. Water Heater@2800W or Space Heater@2000W@15s).",
+        "items": {
+          "type": "string",
+          "placeholder": "Water Heater@2800W"
+        }
+      },
       "syncDeletedDevices": {
         "title": "Auto-Remove Devices Deleted from eWeLink Account",
         "type": "boolean",
         "default": true,
-        "description": "Automatically unregisters HomeKit accessories and removes local registry entries when you delete a device from your eWeLink account."
+        "description": "Automatically unregisters HomeKit/Matter accessories and removes local registry entries when you delete a device from your eWeLink account."
       },
       "allowEmptyCloudPrune": {
         "title": "Allow Pruning When eWeLink Returns an Empty Device List",
         "type": "boolean",
         "default": false,
-        "description": "Off by default: an empty device list from eWeLink Cloud is treated as a glitch and never removes accessories. Turn on ONLY if you really deleted every device from your eWeLink account and want the matching HomeKit accessories removed (requires Auto-Remove Devices Deleted from eWeLink Account)."
+        "description": "Off by default: an empty device list from eWeLink Cloud is treated as a glitch and never removes accessories."
       },
       "frigateInternalKey": {
         "title": "Frigate Internal API Key (Optional)",
@@ -126,13 +161,13 @@
         "description": "Local Frigate server URL for real-time WebSocket motion-triggered lighting rules."
       },
       "frigateMotionRules": {
-        "title": "Frigate Motion Lighting Rules (Optional)",
+        "title": "Frigate AI Motion Lighting Rules (Optional · Reach Pro)",
         "type": "array",
-        "description": "Instant LAN lighting rules triggered by objects Frigate detects on a camera (person by default, not raw pixel motion) with sliding auto-off timers and optional Apple TV presence guard.",
+        "description": "Instant LAN lighting rules triggered by moving objects Frigate detects on a camera (position_changes >= 1) with sliding auto-off timers, IR settle, manual-off cooldown, and optional Apple TV presence guard.",
         "items": {
           "type": "object",
           "properties": {
-            "camera": { "type": "string", "title": "Frigate Camera Name (e.g. tenda_cam2)" },
+            "camera": { "type": "string", "title": "Frigate Camera Name (e.g. tenda_cam4)" },
             "devices": { "type": "array", "title": "Target Switch Names", "items": { "type": "string" } },
             "objects": { "type": "array", "title": "Trigger Objects (Frigate labels)", "default": ["person"], "items": { "type": "string" } },
             "timeoutMinutes": { "type": "number", "title": "Auto-Off Timeout (Minutes)", "default": 60 },
@@ -155,40 +190,32 @@
       "clientNames": {
         "title": "Apple Home Device / Member Labels (Optional)",
         "type": "object",
-        "description": "Optional friendly labels for 48-hour activity logs, keyed by local IP (e.g. 192.168.0.152 -> Apple TV Hub) or HomeKit Pairing ID prefix (e.g. E802427B -> Michael).",
+        "description": "Optional friendly labels for 48-hour activity logs, keyed by local IP or HomeKit Pairing ID prefix.",
         "additionalProperties": { "type": "string" }
       }
     }
   },
   "layout": [
     "name",
-    "licenseKey",
     {
       "type": "fieldset",
-      "title": "eWeLink Cloud Account (Optional after first sync)",
+      "title": "eWeLink Cloud, DIY Mode & Matter 1.3 (Free Core — No License Key Needed)",
       "expandable": false,
-      "items": ["username", "password", "countryCode", "httpHost", "cloudAutoReconnect"]
+      "items": ["username", "password", "countryCode", "httpHost", "homes", "cloudAutoReconnect", "diyMode", "enableMatter"]
     },
     {
       "type": "fieldset",
-      "title": "Smart Automation, Auto-Off Timers, Always-On & Account Sync",
+      "title": "Accessory Simulations, Account Sync & Local LAN",
       "expandable": true,
       "expanded": true,
-      "items": ["autoOffDevices", "autoOffMinutes", "alwaysOnDevices", "syncDeletedDevices", "allowEmptyCloudPrune"]
+      "items": ["deviceOverrides", "syncDeletedDevices", "allowEmptyCloudPrune", "autoDiscoverIps", "lanTimeoutMs", "ipMap", "clientNames"]
     },
     {
       "type": "fieldset",
-      "title": "Frigate Motion Lighting (Optional)",
+      "title": "Reach Pro — Smart Guards, Overload Safety & Frigate AI Camera Lighting (Optional)",
       "expandable": true,
       "expanded": false,
-      "items": ["frigateUrl", "frigateInternalKey", "frigateMotionRules"]
-    },
-    {
-      "type": "fieldset",
-      "title": "Local Network (LAN), History Labels & Pinned IPs",
-      "expandable": true,
-      "expanded": false,
-      "items": ["clientNames", "autoDiscoverIps", "lanTimeoutMs", "ipMap"]
+      "items": ["licenseKey", "autoOffDevices", "autoOffMinutes", "alwaysOnDevices", "overloadCutDevices", "frigateUrl", "frigateInternalKey", "frigateMotionRules"]
     }
   ]
 }

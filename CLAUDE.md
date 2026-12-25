@@ -2,12 +2,12 @@
 
 ## Overview
 - **Display Name**: `eWeLink Reach — Offline LAN & Cloud for Sonoff / eWeLink`
-- **npm Package**: `homebridge-ewelink-reach` (`v1.0.9`)
+- **npm Package**: `homebridge-ewelink-reach` (`v1.1.0`, companion Scrypted package `@ewelink-reach/scrypted` `v1.1.0`)
 - **Homebridge Platform Alias**: `eWeLink` (MUST NEVER CHANGE — preserves existing Apple Home pairings, rooms, scenes, and automations)
-- **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1432` (`awaiting-final-review`, 40/40 automated checks green; superseded API-created `#1426`)
-- **Public GitHub Repo**: `https://github.com/egphp/homebridge-ewelink-reach`
+- **Homebridge Verified Request**: `https://github.com/homebridge/plugins/issues/1432` (`awaiting-final-review`)
+- **Public GitHub Repo**: `https://github.com/egphp/homebridge-ewelink-reach` (Scrypted: `https://github.com/egphp/scrypted-ewelink-reach`)
 - **Private Mirror Repo**: `https://github.com/egphp/homebridge-ewelink-local`
-- **Subscription & Checkout**: `$4 / month` (`210 EGP`) via Paymob recurring plan `#13535` at `https://egphp.com/account/checkout.php?plan=ewelink-reach-pro`
+- **Tiering & Paymob Plans**: **Free Core** (100% free LAN + Cloud + DIY + HAP + Matter 1.3 switching with zero phone-home when `licenseKey` is empty) + **Reach Pro** (`$1.99/mo` = `110 EGP` Plan `#13535`, `$12/yr` = `630 EGP` Plan `#13944`, plus 14-day hardware-bound trial `REACH-TRIAL-...`) at `https://egphp.com/account/checkout.php?plan=ewelink-reach-pro` & `?plan=ewelink-reach-pro-year`
 - **Admin Console**: `https://egphp.com/admin/account.php?tab=thabit`
 
 ## Non-Negotiable Architecture & Safety Invariants
@@ -37,9 +37,12 @@
 
 3. **HAP-NodeJS Name Self-Healing**:
    - Always sanitize device and channel names through `sanitizeHapName()` (`lib/registry.js`) matching HAP-NodeJS's exact Unicode validation regex (`/^[\p{L}\p{N}](?:[\p{L}\p{N}\p{Zs}\u2019'&!._:;()/,-]*[\p{L}\p{N}])?$/u`).
-   - `configureAccessory()` heals cached accessories with trailing whitespace or unsupported characters and calls `api.updatePlatformAccessories(...)` without altering `UUID`, `aid`, or `iid`.
+   - `configureAccessory()` heals cached accessories with trailing whitespace or unsupported characters via `accessory.updateDisplayName()` (falling back to property assignment on Homebridge 1.8) and calls `api.updatePlatformAccessories(...)` without altering `UUID`, `aid`, or `iid`.
+   - `configureMatterAccessory()` & `MatterBridgeAdapter` (`lib/matter-bridge.js`) provide native Homebridge 2.5+ Matter 1.3 bridging (`supports-matter`) with `ElectricalPowerMeasurement` (`mW`/`mV`/`mA`) and 30s-throttled `ElectricalEnergyMeasurement` (`mWh`).
 
-4. **Ed25519 v3 Asymmetric Licensing & Anti-Bypass**:
+4. **Free Core + Zero-Tracking Ed25519 v3 Reach Pro Licensing**:
+   - Manual / Apple Home / Matter / DIY / extended-device switching uses **Free Core** (`authorizeCoreCommand`, zero external traffic when `licenseKey` is empty). Pro automations (`frigate_motion`, `auto_off`, `always_on`, `overload_cut`, CSV export) require an active signed v3 Reach Pro or 14-day Trial grant (`mintCommandCapability(..., { requirePro: true })`).
+   - `syncLicense()` is strictly **zero-tracking** (`{ action: 'verify', licenseKey, bridgeId, version }` — never transmit `username`, `bridgeName`, `deviceCount`, `pinnedIps`, or `events`).
    - Only the frozen Ed25519 **public key** (`DEFAULT_PUBLIC_KEY_PEM`) ships in `lib/license.js`; the Ed25519 private key lives exclusively on `egphp.com` (`/home/egphp/secrets/ewelink-reach-ed25519.key`, `0600`).
    - `Platform` MUST NEVER read `publicKeyPem`, `licensePath`, `licenseApiUrl`, or `fetchImpl` from user `config.json` (programmatic tests inject via the 4th `_runtime` constructor parameter only).
    - Every v3 signed grant binds concrete hardware `bridgeId` (`HB-<24-hex>` — wildcard `*` is forbidden), `keyHash`, `paidUntil`, and bounded `offlineUntil` lease (`14d` monthly / `30d` lifetime, auto-refreshed every 6h online).

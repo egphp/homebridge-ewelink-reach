@@ -2,6 +2,22 @@
 
 All notable public releases and features of **eWeLink Reach** are documented in this file.
 
+## [1.1.0] — 2026-12-25
+
+### Added
+- **100% Free Core + Optional 14-Day Reach Pro Trial**: Local AES-128-CBC LAN control, CoolKit Cloud fallback, Sonoff DIY Mode, HomeKit HAP, Matter 1.3, and accessory role simulations now work completely free without a license key (and make zero network requests to `egphp.com` when `licenseKey` is empty). Added 1-click hardware-bound 14-day Reach Pro trial (`REACH-TRIAL-...`) in the Homebridge Custom UI and lowered Reach Pro pricing to `$1.99/month` or `$12/year (-50%)`.
+- **Native Homebridge 2.5+ Matter 1.3 Bridge (`supports-matter`)**: Full `api.matter` integration (`configureMatterAccessory`, `MatterBridgeAdapter`) supporting Matter switches, outlets with Matter 1.3 `ElectricalPowerMeasurement` (`mW`, `mV`, `mA`) and throttled `ElectricalEnergyMeasurement` (cumulative `mWh`), dimmable/CCT/RGB lights, fans, window coverings, thermostats, occupancy/climate/contact/leak/smoke sensors (with battery `PowerSource`), water valves, door locks, and `GenericSwitch` multi-press events.
+- **Local LAN Power/Energy Telemetry & Watt Overload Auto-Cut (`overloadCutDevices`)**: Normalizes decimal (`POW`/`S31`), centi-scaled (`POW Elite` `UIID 182/190/226`), and dual-channel (`DUALR3` `UIID 126/165`) live power, voltage, current, and integrated `Wh`, plus automatic Reach Pro protective overload shutoff (`"Water Heater@2800W@10s"`).
+- **Sonoff DIY Mode Auto-Discovery (`diyMode: true`) & Multi-Home Filter (`homes`)**: Discovers and controls local Sonoff DIY Mode devices over port `8081` with zero Cloud account (protected from Cloud deleted-device pruning), and supports filtering specific eWeLink Homes/Families.
+- **100+ UIID Device Catalog & `eWeLink-Remote` (`R5` / `S-Mate`)**: Added dimmers (`D1`, `MINI-D`), CCT & RGB+CCT bulbs/strips (`B02`, `B05`, `L1`–`L3`), `iFan03`/`iFan04` ceiling fans (4-step speed + light), `DUALR3` motor mode (`workMode=2`) & curtain motors, thermostats (`TH10`/`16`, `TH Origin`/`Elite`, `NSPanel`, `ZB TRV`), Zigbee temperature/humidity/contact/water-leak/smoke sensors, and dynamic 6-channel `R5`/`S-Mate` wireless scene buttons via `MINIR4`/`M5` gateways.
+- **Per-Channel Accessory Role Simulations (`deviceOverrides`)**: Expose switches or individual multi-gang channels as `light`, `outlet`, `fan`, `valve`, `garage`, `lock`, or calibrated 2-channel `blind` (with stop-before-reverse motor winding protection).
+- **Tabbed Devices, Wi-Fi `RSSI` & Quick Rules UI + HOOBS Support**: Added `Devices, Wi-Fi Signal & Quick Rules` tab (`RSSI dBm`, rolling LAN latency/packet loss, read-only `Ping LAN`, visual role/Always-On/Auto-Off editors, CSV export, and 100% secret-redacted `Download Diagnostics`) and `"hoobs-plugin"` compatibility.
+
+### Changed & Fixed
+- **Zero-Tracking License Sync**: Stripped all diagnostic/user metadata from `syncLicense()`, sending strictly `{ action: 'verify', licenseKey, bridgeId, version }`.
+- **Official Homebridge Display Name Healing & Node 26 LTS**: `configureAccessory()` now calls `accessory.updateDisplayName()` when available, and `engines.node` supports `"^22.12.0 || ^24.0.0 || ^26.0.0"`.
+- **30s Multi-Probe Wi-Fi Roam Confirmation & Frigate Movement Hardening**: Confirmed Cloud-offline events over 4 local LAN probes (~30s) before showing HomeKit *No Response*, required `position_changes >= 1` for Frigate object triggers, and enforced 60s manual-off cooldown + 15s post-auto-off IR settle.
+
 ## [1.0.9] — 2026-12-14
 
 ### Fixed

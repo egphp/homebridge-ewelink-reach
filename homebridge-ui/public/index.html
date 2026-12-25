@@ -18,6 +18,9 @@
     --blue: #5b8def;
     --blue-bg: rgba(91, 141, 239, 0.11);
     --blue-line: rgba(91, 141, 239, 0.30);
+    --cyan: #22d3ee;
+    --cyan-bg: rgba(34, 211, 238, 0.10);
+    --cyan-line: rgba(34, 211, 238, 0.30);
     --green: #3fb27f;
     --green-bg: rgba(63, 178, 127, 0.11);
     --green-line: rgba(63, 178, 127, 0.28);
@@ -39,13 +42,24 @@
     box-shadow: inset 0 0 0 1px var(--line-2);
   }
 
+  .reach-shell [hidden] {
+    display: none !important;
+  }
+
   .reach-top {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
+  }
+
+  .reach-title-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
   }
 
   .reach-title {
@@ -53,6 +67,30 @@
     font-weight: 600;
     margin: 0;
     color: var(--ink);
+  }
+
+  .reach-tier-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--green-bg);
+    color: var(--green);
+    box-shadow: inset 0 0 0 1px var(--green-line);
+  }
+
+  .reach-tier-pill.trial {
+    background: var(--cyan-bg);
+    color: var(--cyan);
+    box-shadow: inset 0 0 0 1px var(--cyan-line);
+  }
+
+  .reach-tier-pill.free {
+    background: var(--s2);
+    color: var(--ink-2);
+    box-shadow: inset 0 0 0 1px var(--line-2);
   }
 
   .reach-sub {
@@ -63,6 +101,7 @@
 
   .reach-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
   }
@@ -76,18 +115,27 @@
     padding: 7px 12px;
     font-size: 12px;
     font-weight: 500;
+    text-decoration: none;
     cursor: pointer;
     transition: background 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   .reach-btn:hover {
     background: var(--s3);
+    color: var(--ink);
+    text-decoration: none;
   }
 
   .reach-btn-primary {
     background: var(--blue-bg);
     color: var(--blue);
     box-shadow: inset 0 0 0 1px var(--blue-line);
+  }
+
+  .reach-btn-cyan {
+    background: var(--cyan-bg);
+    color: var(--cyan);
+    box-shadow: inset 0 0 0 1px var(--cyan-line);
   }
 
   .reach-btn-warn {
@@ -105,6 +153,19 @@
   .reach-btn:disabled {
     opacity: 0.55;
     cursor: default;
+  }
+
+  .reach-pro-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 16px;
+    border-radius: var(--r-2);
+    background: var(--cyan-bg);
+    box-shadow: inset 0 0 0 1px var(--cyan-line);
+    margin-bottom: 12px;
   }
 
   .reach-cloud-bar {
@@ -145,8 +206,24 @@
     margin-top: 2px;
   }
 
+  .reach-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ink-3);
+    flex-shrink: 0;
+  }
+
+  .reach-dot.on {
+    background: var(--green);
+  }
+
   .reach-dot.paused {
     background: var(--amber);
+  }
+
+  .reach-dot.offline {
+    background: var(--red);
   }
 
   .reach-banner {
@@ -155,11 +232,11 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 10px;
-    padding: 12px 16px;
+    padding: 11px 16px;
     border-radius: var(--r-2);
     background: var(--s1);
     box-shadow: inset 0 0 0 1px var(--line);
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
 
   .reach-banner.warn {
@@ -169,9 +246,9 @@
 
   .reach-metrics {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
     gap: 10px;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
 
   .reach-card {
@@ -188,7 +265,7 @@
   }
 
   .reach-card-val {
-    font-size: 24px;
+    font-size: 22px;
     font-weight: 600;
     margin-top: 4px;
     color: var(--ink);
@@ -198,11 +275,38 @@
     color: var(--red);
   }
 
+  .reach-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px;
+    flex-wrap: wrap;
+  }
+
+  .reach-tab {
+    background: var(--s1);
+    color: var(--ink-2);
+    border: none;
+    border-radius: var(--r-1);
+    padding: 7px 13px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .reach-tab.active {
+    background: var(--blue-bg);
+    color: var(--blue);
+    box-shadow: inset 0 0 0 1px var(--blue-line);
+  }
+
   .reach-devices-strip {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
 
   .reach-chip {
@@ -222,21 +326,6 @@
     background: var(--red-bg);
     color: var(--red);
     box-shadow: inset 0 0 0 1px var(--red-line);
-  }
-
-  .reach-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--ink-3);
-  }
-
-  .reach-dot.on {
-    background: var(--green);
-  }
-
-  .reach-dot.offline {
-    background: var(--red);
   }
 
   .reach-toolbar {
@@ -272,15 +361,24 @@
     box-shadow: inset 0 0 0 1px var(--blue-line);
   }
 
-  .reach-search {
-    background: var(--s1);
+  .reach-search,
+  .reach-select,
+  .reach-mini-input {
+    background: var(--s2);
     color: var(--ink);
     border: none;
     box-shadow: inset 0 0 0 1px var(--line-2);
     border-radius: var(--r-1);
-    padding: 6px 10px;
+    padding: 5px 9px;
     font-size: 12px;
+  }
+
+  .reach-search {
     min-width: 190px;
+  }
+
+  .reach-mini-input {
+    width: 64px;
   }
 
   .reach-table-wrap {
@@ -288,7 +386,7 @@
     border-radius: var(--r-2);
     box-shadow: inset 0 0 0 1px var(--line);
     overflow-x: auto;
-    max-height: 440px;
+    max-height: 460px;
     overflow-y: auto;
   }
 
@@ -305,14 +403,15 @@
     color: var(--ink-2);
     font-size: 12px;
     font-weight: 600;
-    padding: 10px 14px;
+    padding: 10px 12px;
     border-bottom: 1px solid var(--line);
+    z-index: 1;
   }
 
   .reach-table td {
-    padding: 12px 14px;
+    padding: 10px 12px;
     border-bottom: 1px solid var(--line);
-    font-size: 13px;
+    font-size: 12.5px;
     vertical-align: middle;
   }
 
@@ -322,9 +421,9 @@
 
   .reach-badge {
     display: inline-block;
-    padding: 3px 8px;
+    padding: 2px 8px;
     border-radius: var(--r-1);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 500;
     box-shadow: inset 0 0 0 1px var(--line-2);
     background: var(--s2);
@@ -343,7 +442,8 @@
   }
 
   .reach-badge.offline,
-  .reach-badge.failed {
+  .reach-badge.failed,
+  .reach-badge.weak {
     background: var(--red-bg);
     color: var(--red);
     box-shadow: inset 0 0 0 1px var(--red-line);
@@ -355,7 +455,8 @@
     box-shadow: inset 0 0 0 1px var(--blue-line);
   }
 
-  .reach-badge.external {
+  .reach-badge.external,
+  .reach-badge.fair {
     background: var(--amber-bg);
     color: var(--amber);
     box-shadow: inset 0 0 0 1px var(--amber-line);
@@ -387,12 +488,30 @@
 <div class="reach-shell">
   <div class="reach-top">
     <div>
-      <h2 class="reach-title">eWeLink Reach — Live Reachability &amp; 48-Hour Activity</h2>
-      <p class="reach-sub" id="reachUpdated">Loading live switch states and 48h history...</p>
+      <div class="reach-title-row">
+        <h2 class="reach-title">eWeLink Reach — Live Control, Network &amp; 48h Console</h2>
+        <span class="reach-tier-pill free" id="reachTierPill">Free Core</span>
+      </div>
+      <p class="reach-sub" id="reachUpdated">Loading live device states, LAN health, and 48h activity...</p>
     </div>
     <div class="reach-actions">
-      <button type="button" class="reach-btn" id="btnRefresh">Refresh Now</button>
+      <button type="button" class="reach-btn" id="btnDiagnostics">Download Diagnostics</button>
+      <button type="button" class="reach-btn" id="btnExportCsv">Export CSV</button>
+      <button type="button" class="reach-btn" id="btnRefresh">Refresh</button>
       <button type="button" class="reach-btn reach-btn-primary" id="btnToggleSettings">Hide Settings Form</button>
+    </div>
+  </div>
+
+  <!-- Shown ONLY to Free / Trial users; 100% hidden for paid Pro / Lifetime / Owner -->
+  <div class="reach-pro-bar" id="reachProBar" hidden>
+    <div>
+      <div class="reach-cloud-title" id="reachProTitle">Free Core Active — Unlimited Local LAN + Cloud Switching</div>
+      <div class="reach-cloud-sub" id="reachProSub">Unlock AI Camera Motion Lighting, Always-On / Auto-Off / Overload Guards &amp; CSV Forensic Export with Reach Pro ($1.99/mo or $12/yr).</div>
+    </div>
+    <div class="reach-actions">
+      <button type="button" class="reach-btn reach-btn-cyan" id="btnStartTrial">Start 14-Day Free Trial (No Card)</button>
+      <a class="reach-btn reach-btn-success" id="lnkAnnualPro" href="https://egphp.com/account/checkout.php?plan=ewelink-reach-pro-year" target="_blank" rel="noopener">$12 / year (-50%)</a>
+      <a class="reach-btn" id="lnkMonthlyPro" href="https://egphp.com/account/checkout.php?plan=ewelink-reach-pro" target="_blank" rel="noopener">$1.99 / mo</a>
     </div>
   </div>
 
@@ -413,12 +532,12 @@
   </div>
 
   <div class="reach-banner" id="reachBanner">
-    <span id="reachBannerText">Checking all paired switches...</span>
+    <span id="reachBannerText">Checking all paired devices...</span>
   </div>
 
   <div class="reach-metrics">
     <div class="reach-card">
-      <div class="reach-card-label">Online Switches</div>
+      <div class="reach-card-label">Online Devices</div>
       <div class="reach-card-val" id="valOnline">—</div>
     </div>
     <div class="reach-card">
@@ -426,55 +545,90 @@
       <div class="reach-card-val" id="valOffline">—</div>
     </div>
     <div class="reach-card">
-      <div class="reach-card-label">Internal (Apple Home · 48h)</div>
+      <div class="reach-card-label">Live LAN Power</div>
+      <div class="reach-card-val" id="valPower">0 W</div>
+    </div>
+    <div class="reach-card">
+      <div class="reach-card-label">Internal (Home / Matter)</div>
       <div class="reach-card-val" id="valInternal">—</div>
     </div>
     <div class="reach-card">
-      <div class="reach-card-label">External (Wall / App · 48h)</div>
+      <div class="reach-card-label">External (Wall / App / R5)</div>
       <div class="reach-card-val" id="valExternal">—</div>
     </div>
   </div>
 
   <div class="reach-devices-strip" id="deviceStrip"></div>
 
-  <div class="reach-toolbar">
-    <div class="reach-filters" id="filterPills">
-      <button type="button" class="reach-pill active" data-filter="all">All (48h)</button>
-      <button type="button" class="reach-pill" data-filter="internal">Internal · Apple Home</button>
-      <button type="button" class="reach-pill" data-filter="external">External · Wall / eWeLink</button>
-      <button type="button" class="reach-pill" data-filter="automation">Auto-Off &amp; Guards</button>
-      <button type="button" class="reach-pill" data-filter="offline">Offline &amp; Failures</button>
-    </div>
-    <input type="search" class="reach-search" id="searchBox" placeholder="Filter by switch or IP..." />
+  <div class="reach-tabs" id="reachTabs">
+    <button type="button" class="reach-tab active" data-tab="activity">48-Hour Activity History</button>
+    <button type="button" class="reach-tab" data-tab="devices">Devices, Wi-Fi Signal &amp; Quick Rules</button>
   </div>
 
-  <div class="reach-table-wrap">
-    <table class="reach-table">
-      <thead>
-        <tr>
-          <th>Time</th>
-          <th>Switch</th>
-          <th>State</th>
-          <th>Origin</th>
-          <th>Who / Source &amp; Path</th>
-        </tr>
-      </thead>
-      <tbody id="historyBody">
-        <tr>
-          <td colspan="5" class="reach-empty">Loading 48-hour activity history...</td>
-        </tr>
-      </tbody>
-    </table>
+  <div id="paneActivity">
+    <div class="reach-toolbar">
+      <div class="reach-filters" id="filterPills">
+        <button type="button" class="reach-pill active" data-filter="all">All (48h)</button>
+        <button type="button" class="reach-pill" data-filter="internal">Internal · Home / Matter</button>
+        <button type="button" class="reach-pill" data-filter="external">External · Wall / App / Remote</button>
+        <button type="button" class="reach-pill" data-filter="automation">Auto-Off &amp; Guards</button>
+        <button type="button" class="reach-pill" data-filter="offline">Offline &amp; Failures</button>
+      </div>
+      <input type="search" class="reach-search" id="searchBox" placeholder="Filter by device, actor, or IP..." />
+    </div>
+
+    <div class="reach-table-wrap">
+      <table class="reach-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Device</th>
+            <th>State</th>
+            <th>Origin</th>
+            <th>Who / Source &amp; Path</th>
+          </tr>
+        </thead>
+        <tbody id="historyBody">
+          <tr>
+            <td colspan="5" class="reach-empty">Loading 48-hour activity history...</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="paneDevices" hidden>
+    <div class="reach-table-wrap">
+      <table class="reach-table">
+        <thead>
+          <tr>
+            <th>Device</th>
+            <th>Network &amp; Signal</th>
+            <th>Power / Sensor</th>
+            <th>HomeKit / Matter Role</th>
+            <th>Always-On / Auto-Off</th>
+            <th>LAN Check</th>
+          </tr>
+        </thead>
+        <tbody id="devicesTableBody">
+          <tr>
+            <td colspan="6" class="reach-empty">Loading paired devices...</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
 
 <script>
   (function () {
-    let currentData = { devices: [], events: [], summary: {} };
+    let currentData = { devices: [], events: [], summary: {}, license: { tier: 'free', isPro: false } };
     let activeFilter = 'all';
+    let activeTab = 'activity';
     let searchQuery = '';
     let settingsVisible = true;
     let lastFingerprint = '';
+    const pingResults = {};
 
     function esc(value) {
       return String(value ?? '')
@@ -504,19 +658,61 @@
       return mins + 'm ' + String(secs).padStart(2, '0') + 's';
     }
 
+    function renderLicenseBar(license) {
+      const lic = license || { tier: 'free', isPro: false };
+      const pill = document.getElementById('reachTierPill');
+      const bar = document.getElementById('reachProBar');
+      const btnTrial = document.getElementById('btnStartTrial');
+      const proTitle = document.getElementById('reachProTitle');
+      const proSub = document.getElementById('reachProSub');
+
+      if (lic.isLifetime) {
+        pill.className = 'reach-tier-pill';
+        pill.textContent = 'Reach Pro · Lifetime';
+        bar.hidden = true;
+        return;
+      }
+      if (lic.isPro && !lic.isTrial) {
+        pill.className = 'reach-tier-pill';
+        pill.textContent = 'Reach Pro · Active' + (lic.paidUntil ? ' (' + String(lic.paidUntil).slice(0, 10) + ')' : '');
+        bar.hidden = true;
+        return;
+      }
+      if (lic.isTrial) {
+        pill.className = 'reach-tier-pill trial';
+        pill.textContent = 'Reach Pro · 14-Day Trial' + (lic.paidUntil ? ' (until ' + String(lic.paidUntil).slice(0, 10) + ')' : '');
+        bar.hidden = false;
+        btnTrial.hidden = true;
+        proTitle.textContent = '14-Day Reach Pro Trial Active — All AI Camera, Guard & Forensic Features Unlocked';
+        proSub.textContent = 'Keep Pro automations active after ' + String(lic.paidUntil || '').slice(0, 10) + ' for $12/year (-50%) or $1.99/month.';
+        return;
+      }
+      pill.className = 'reach-tier-pill free';
+      pill.textContent = 'Free Core';
+      bar.hidden = false;
+      btnTrial.hidden = false;
+      proTitle.textContent = 'Free Core Active — Unlimited Local LAN + Cloud Switching';
+      proSub.textContent = 'Try AI Camera Motion Lighting, Always-On / Auto-Off / Overload Guards & CSV Export free for 14 days.';
+    }
+
     function renderDevices(devices) {
       const strip = document.getElementById('deviceStrip');
       const offline = devices.filter((d) => !d.online);
+      const weak = devices.filter((d) => d.online && (d.signalQuality === 'weak' || (typeof d.lossPct === 'number' && d.lossPct >= 25)));
       const banner = document.getElementById('reachBanner');
       const bannerText = document.getElementById('reachBannerText');
 
       if (offline.length > 0) {
         banner.className = 'reach-banner warn';
         const names = offline.map((d) => '<bdi>' + esc(d.name) + '</bdi>').join(', ');
-        bannerText.innerHTML = '<strong>' + offline.length + ' offline switch' + (offline.length > 1 ? 'es' : '') + ' marked No Response in Apple Home:</strong> ' + names;
+        bannerText.innerHTML = '<strong>' + offline.length + ' offline device' + (offline.length > 1 ? 's' : '') + ' marked No Response:</strong> ' + names;
+      } else if (weak.length > 0) {
+        banner.className = 'reach-banner';
+        const wNames = weak.map((d) => '<bdi>' + esc(d.name) + '</bdi>' + (d.rssi ? ' (' + d.rssi + ' dBm)' : '')).join(', ');
+        bannerText.innerHTML = 'All ' + devices.length + ' devices online · <strong>Weak Wi-Fi signal noticed on:</strong> ' + wNames;
       } else {
         banner.className = 'reach-banner';
-        bannerText.textContent = 'All ' + devices.length + ' switches are online and responsive.';
+        bannerText.textContent = 'All ' + devices.length + ' devices are online and responsive.';
       }
 
       const rules = currentData.rules || {};
@@ -547,8 +743,9 @@
       strip.innerHTML = sorted.map((d) => {
         const anyOn = Array.isArray(d.outlets) && d.outlets.some((o) => o === 'on');
         const dotClass = !d.online ? 'offline' : (anyOn ? 'on' : '');
-        const stateLabel = !d.online ? 'Offline' : (d.kind === 'motion' ? 'Sensor' : (anyOn ? 'ON' : 'OFF'));
-        const ipHint = d.ip ? ' · ' + esc(d.ip) : '';
+        const stateLabel = !d.online ? 'Offline' : (d.kind.startsWith('sensor') || d.kind === 'motion' ? 'Sensor' : (anyOn ? 'ON' : 'OFF'));
+        const ipHint = d.ip ? ' · ' + esc(d.ip) : (d.diy ? ' · DIY' : '');
+        const pwrHint = typeof d.telemetry?.powerW === 'number' && d.telemetry.powerW > 0 ? ' · ' + d.telemetry.powerW + 'W' : '';
         const lowerName = String(d.name || '').trim().toLowerCase();
         const lowerId = String(d.deviceId || '').trim().toLowerCase();
         const isAlways = alwaysOnSet.has(lowerName) || alwaysOnSet.has(lowerId);
@@ -558,6 +755,7 @@
 
         let ruleHintHtml = '';
         let tooltip = d.offlineReason || d.ip || d.model || '';
+        if (d.rssi) tooltip += (tooltip ? ' · ' : '') + d.rssi + ' dBm';
         if (isAlways) {
           ruleHintHtml = esc(' · Always-On');
         } else if (matchedMotion) {
@@ -590,26 +788,99 @@
         return '<span class="reach-chip ' + (!d.online ? 'offline' : '') + '" title="' + esc(tooltip) + '">'
           + '<span class="reach-dot ' + dotClass + '"></span>'
           + '<bdi>' + esc(d.name) + '</bdi>'
-          + '<span class="reach-muted">' + stateLabel + ipHint + ruleHintHtml + '</span>'
+          + '<span class="reach-muted">' + stateLabel + ipHint + esc(pwrHint) + ruleHintHtml + '</span>'
           + '</span>';
       }).join('');
     }
 
-    function renderHistory() {
-      const tbody = document.getElementById('historyBody');
+    function renderDevicesTable(devices) {
+      const tbody = document.getElementById('devicesTableBody');
+      if (!Array.isArray(devices) || devices.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="reach-empty">No devices in local registry yet. Enter your eWeLink account or power on a Sonoff DIY switch.</td></tr>';
+        return;
+      }
+      const rules = currentData.rules || {};
+      const overrides = rules.deviceOverrides || {};
+      const alwaysSet = new Set((rules.alwaysOnDevices || []).map((x) => String(x || '').trim().toLowerCase()));
+      const autoMap = {};
+      for (const raw of (rules.autoOffDevices || [])) {
+        if (typeof raw !== 'string') continue;
+        const m = raw.trim().match(/^(.+?)@(\d+(?:\.\d+)?)m?$/i);
+        if (m) autoMap[m[1].trim().toLowerCase()] = Number(m[2]);
+        else if (raw.trim()) autoMap[raw.trim().toLowerCase()] = Number(rules.autoOffMinutes) || 60;
+      }
+
+      tbody.innerHTML = devices.map((d) => {
+        const lowerName = String(d.name || '').trim().toLowerCase();
+        const curRole = typeof overrides[d.name] === 'string'
+          ? overrides[d.name]
+          : (overrides[d.name]?.role || overrides[d.deviceId]?.role || overrides[d.deviceId] || '');
+        const isAlways = alwaysSet.has(lowerName) || alwaysSet.has(String(d.deviceId || '').toLowerCase());
+        const autoMins = autoMap[lowerName] || autoMap[String(d.deviceId || '').toLowerCase()] || '';
+        const sigClass = d.signalQuality === 'weak' ? 'weak' : (d.signalQuality === 'fair' ? 'fair' : (d.online ? 'on' : 'offline'));
+        const sigText = d.rssi ? (d.rssi + ' dBm · ' + (d.signalQuality || '')) : (d.ip ? 'LAN ' + d.ip : 'Cloud');
+        const latText = d.avgLatencyMs !== null ? (d.avgLatencyMs + ' ms' + (d.lossPct ? ' · ' + d.lossPct + '% loss' : '')) : (d.diy ? 'DIY LAN' : '');
+
+        let telHtml = '—';
+        if (d.telemetry && (d.telemetry.powerW !== null || d.telemetry.voltageV !== null)) {
+          const parts = [];
+          if (d.telemetry.powerW !== null) parts.push(d.telemetry.powerW + ' W');
+          if (d.telemetry.voltageV !== null) parts.push(d.telemetry.voltageV + ' V');
+          if (d.telemetry.currentA !== null) parts.push(d.telemetry.currentA + ' A');
+          telHtml = parts.join(' · ');
+        } else if (d.temperatureC !== null) {
+          telHtml = d.temperatureC + ' °C' + (d.humidityPct !== null ? ' · ' + d.humidityPct + '%' : '');
+        }
+
+        const ping = pingResults[d.deviceId];
+        const pingHtml = ping
+          ? ('<span class="reach-muted">' + esc(ping) + '</span> ')
+          : '';
+
+        const roles = [
+          ['', 'Default (' + d.kind + ')'],
+          ['light', 'Lightbulb'],
+          ['outlet', 'Smart Outlet'],
+          ['fan', 'Fan'],
+          ['valve', 'Water Valve'],
+          ['garage', 'Garage Door'],
+          ['lock', 'Door Lock'],
+          ['blind', '2-Ch Timed Blind'],
+        ];
+
+        return '<tr data-dev-id="' + esc(d.deviceId) + '" data-dev-name="' + esc(d.name) + '">'
+          + '<td><strong><bdi>' + esc(d.name) + '</bdi></strong><div class="reach-muted">' + esc(d.model) + (d.ip ? ' · ' + esc(d.ip) : '') + '</div></td>'
+          + '<td><span class="reach-badge ' + sigClass + '">' + esc(sigText) + '</span>' + (latText ? '<div class="reach-muted">' + esc(latText) + '</div>' : '') + '</td>'
+          + '<td>' + esc(telHtml) + '</td>'
+          + '<td><select name="role_' + esc(d.deviceId) + '" aria-label="Role for ' + esc(d.name) + '" class="reach-select js-role-select">'
+          + roles.map(([val, lbl]) => '<option value="' + esc(val) + '"' + (curRole === val ? ' selected' : '') + '>' + esc(lbl) + '</option>').join('')
+          + '</select></td>'
+          + '<td><label style="font-size:12px;margin-right:8px;"><input type="checkbox" name="always_' + esc(d.deviceId) + '" class="js-always-chk"' + (isAlways ? ' checked' : '') + ' /> Always-On</label>'
+          + '<input type="number" name="autooff_' + esc(d.deviceId) + '" aria-label="Auto-Off minutes for ' + esc(d.name) + '" min="0" max="1440" placeholder="Off m" class="reach-mini-input js-autooff-inp" value="' + esc(autoMins) + '" title="Auto-Off minutes (0 = disabled)" /></td>'
+          + '<td>' + pingHtml + (d.ip ? '<button type="button" class="reach-btn js-ping-btn">Ping LAN</button>' : '<span class="reach-muted">Cloud only</span>') + '</td>'
+          + '</tr>';
+      }).join('');
+    }
+
+    function filteredEvents() {
       const q = searchQuery.trim().toLowerCase();
-      const filtered = (currentData.events || []).filter((ev) => {
+      return (currentData.events || []).filter((ev) => {
         if (activeFilter === 'internal' && ev.direction !== 'internal') return false;
         if (activeFilter === 'external' && ev.direction !== 'external') return false;
-        if (activeFilter === 'automation' && ev.source !== 'auto_off' && ev.source !== 'frigate_motion' && ev.source !== 'always_on' && ev.source !== 'always_on_guard' && ev.source !== 'cloud_deleted') return false;
+        if (activeFilter === 'automation' && ev.source !== 'auto_off' && ev.source !== 'frigate_motion' && ev.source !== 'always_on' && ev.source !== 'always_on_guard' && ev.source !== 'overload_cut' && ev.source !== 'cloud_deleted') return false;
         if (activeFilter === 'offline' && ev.ok !== false && ev.state !== 'offline' && ev.state !== 'online') return false;
         if (!q) return true;
         const hay = [ev.channelName, ev.deviceName, ev.actor, ev.remoteIp, ev.detail, ev.state].join(' ').toLowerCase();
         return hay.includes(q);
       });
+    }
+
+    function renderHistory() {
+      const tbody = document.getElementById('historyBody');
+      const filtered = filteredEvents();
 
       if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="reach-empty">No matching activity in the last 48 hours. New toggles from Apple Home, wall switches, or the eWeLink app appear here automatically.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="reach-empty">No matching activity in the last 48 hours. New toggles from Apple Home, Matter, wall switches, R5 remotes, or the eWeLink app appear here automatically.</td></tr>';
         return;
       }
 
@@ -617,7 +888,7 @@
         const st = String(ev.state || '').toLowerCase();
         const stBadgeClass = !ev.ok || st === 'offline' || st === 'failed'
           ? 'offline'
-          : (st === 'on' || st === 'online' || st === 'motion' ? 'on' : 'off');
+          : (st === 'on' || st === 'online' || st === 'motion' || st.includes('press') ? 'on' : 'off');
         const dirClass = ev.direction === 'external' ? 'external' : 'internal';
         const dirText = ev.direction === 'external' ? 'External' : 'Internal';
         const stText = ev.ok === false && st !== 'offline' && st !== 'failed' ? st.toUpperCase() + ' (FAILED)' : st.toUpperCase();
@@ -686,6 +957,22 @@
       }
     }
 
+    async function mutatePluginConfig(mutator, toastMsg) {
+      try {
+        const blocks = await window.homebridge.getPluginConfig();
+        const cfg = blocks[0] || { platform: 'eWeLink', name: 'eWeLink' };
+        mutator(cfg);
+        await window.homebridge.updatePluginConfig([cfg]);
+        await window.homebridge.savePluginConfig();
+        if (toastMsg && window.homebridge.toast?.success) {
+          window.homebridge.toast.success(toastMsg);
+        }
+        setTimeout(() => refreshDashboard(true), 500);
+      } catch (err) {
+        window.homebridge.toast?.error?.('Failed to save config: ' + (err?.message || err));
+      }
+    }
+
     async function sendCloudControl(payload) {
       const buttons = ['btnPauseCloud', 'btnToggleAutoReconnect', 'btnSyncCloud', 'btnResumeCloud']
         .map((id) => document.getElementById(id))
@@ -705,14 +992,26 @@
       }
     }
 
+    function downloadBlob(filename, mime, content) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
     async function refreshDashboard(forceRender) {
       try {
         const data = await window.homebridge.request('/dashboard');
         if (!data) return;
-        const fp = JSON.stringify([data.summary, data.rules, data.motion, data.cloud, data.events?.[0]?.id, data.devices?.map((d) => [d.deviceId, d.online, d.outlets, d.autoOffDeadlines])]);
+        const fp = JSON.stringify([data.summary, data.license, data.rules, data.motion, data.cloud, data.events?.[0]?.id, data.devices?.map((d) => [d.deviceId, d.online, d.outlets, d.autoOffDeadlines, d.rssi, d.telemetry?.powerW])]);
         currentData = data;
         document.getElementById('reachUpdated').textContent =
-          'Rolling 48-hour retention · Auto-updating live · Last check ' + new Date().toLocaleTimeString();
+          'v' + (data.version || '1.1.0') + ' · HAP + Matter 1.3 · Rolling 48h retention · Last check ' + new Date().toLocaleTimeString();
 
         if (!forceRender && fp === lastFingerprint) return;
         lastFingerprint = fp;
@@ -722,17 +1021,129 @@
         const offEl = document.getElementById('valOffline');
         offEl.textContent = String(s.offlineDevices ?? 0);
         offEl.className = 'reach-card-val' + ((s.offlineDevices || 0) > 0 ? ' offline-alert' : '');
+        document.getElementById('valPower').textContent = (s.totalPowerW || 0) + ' W';
         document.getElementById('valInternal').textContent = String(s.internalEvents ?? 0);
         document.getElementById('valExternal').textContent = String(s.externalEvents ?? 0);
 
+        renderLicenseBar(data.license);
         renderCloudBar(data.cloud);
         renderDevices(data.devices || []);
+        renderDevicesTable(data.devices || []);
         renderHistory();
-        window.homebridge.fixScrollHeight();
+        window.homebridge?.fixScrollHeight?.();
       } catch (err) {
-        document.getElementById('reachUpdated').textContent = 'Unable to load history: ' + (err?.message || err);
+        document.getElementById('reachUpdated').textContent = 'Unable to load dashboard: ' + (err?.message || err);
       }
     }
+
+    document.getElementById('reachTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tab]');
+      if (!btn) return;
+      activeTab = btn.getAttribute('data-tab') || 'activity';
+      for (const el of document.querySelectorAll('#reachTabs .reach-tab')) {
+        el.classList.toggle('active', el === btn);
+      }
+      document.getElementById('paneActivity').hidden = activeTab !== 'activity';
+      document.getElementById('paneDevices').hidden = activeTab !== 'devices';
+      window.homebridge?.fixScrollHeight?.();
+    });
+
+    document.getElementById('btnStartTrial').addEventListener('click', async () => {
+      const btn = document.getElementById('btnStartTrial');
+      btn.disabled = true;
+      btn.textContent = 'Activating 14-Day Trial...';
+      try {
+        const res = await window.homebridge.request('/start-trial');
+        if (res?.ok && res.active && res.licenseKey) {
+          await mutatePluginConfig((cfg) => { cfg.licenseKey = res.licenseKey; }, '14-Day Reach Pro Trial activated! Restart child bridge to apply live rules.');
+        } else if (res?.trialExpired) {
+          window.homebridge.toast?.warning?.('The 14-day trial on this bridge has already ended. Upgrade for $12/year or $1.99/month.');
+        } else {
+          window.homebridge.toast?.error?.('Could not start trial: ' + (res?.reason || 'network error'));
+        }
+      } catch (err) {
+        window.homebridge.toast?.error?.('Trial error: ' + (err?.message || err));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Start 14-Day Free Trial (No Card)';
+      }
+    });
+
+    document.getElementById('btnDiagnostics').addEventListener('click', async () => {
+      try {
+        const diag = await window.homebridge.request('/diagnostics');
+        downloadBlob('ewelink-reach-diagnostics.json', 'application/json', JSON.stringify(diag, null, 2));
+      } catch (err) {
+        window.homebridge.toast?.error?.('Diagnostics failed: ' + (err?.message || err));
+      }
+    });
+
+    document.getElementById('btnExportCsv').addEventListener('click', () => {
+      if (!currentData.license?.isPro) {
+        window.homebridge?.toast?.info?.('Start the free 14-day Reach Pro trial above to export 48-hour CSV forensic reports.');
+        return;
+      }
+      const rows = [['Timestamp', 'Device', 'State', 'Direction', 'Actor', 'Detail']];
+      for (const ev of filteredEvents()) {
+        rows.push([
+          new Date(ev.ts).toISOString(),
+          ev.channelName || ev.deviceName || '',
+          ev.state || '',
+          ev.direction || '',
+          ev.actor || '',
+          ev.detail || '',
+        ]);
+      }
+      const csv = rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
+      downloadBlob('ewelink-reach-48h-history.csv', 'text/csv;charset=utf-8', csv);
+    });
+
+    document.getElementById('devicesTableBody').addEventListener('change', (e) => {
+      const row = e.target.closest('tr[data-dev-name]');
+      if (!row) return;
+      const devName = row.getAttribute('data-dev-name');
+      if (e.target.classList.contains('js-role-select')) {
+        const val = e.target.value;
+        void mutatePluginConfig((cfg) => {
+          cfg.deviceOverrides = (cfg.deviceOverrides && typeof cfg.deviceOverrides === 'object') ? cfg.deviceOverrides : {};
+          if (!val) delete cfg.deviceOverrides[devName];
+          else cfg.deviceOverrides[devName] = val;
+        }, 'Saved role for ' + devName + ' (restart bridge to re-bind HomeKit/Matter service).');
+      } else if (e.target.classList.contains('js-always-chk')) {
+        const checked = e.target.checked;
+        void mutatePluginConfig((cfg) => {
+          const list = Array.isArray(cfg.alwaysOnDevices) ? cfg.alwaysOnDevices.filter((x) => String(x).toLowerCase() !== devName.toLowerCase()) : [];
+          if (checked) list.push(devName);
+          cfg.alwaysOnDevices = list;
+        }, 'Updated Always-On guard for ' + devName);
+      } else if (e.target.classList.contains('js-autooff-inp')) {
+        const mins = Number(e.target.value);
+        void mutatePluginConfig((cfg) => {
+          const list = Array.isArray(cfg.autoOffDevices)
+            ? cfg.autoOffDevices.filter((x) => !String(x).toLowerCase().startsWith(devName.toLowerCase() + '@') && String(x).toLowerCase() !== devName.toLowerCase())
+            : [];
+          if (Number.isFinite(mins) && mins > 0) list.push(devName + '@' + mins + 'm');
+          cfg.autoOffDevices = list;
+        }, 'Updated Auto-Off timer for ' + devName);
+      }
+    });
+
+    document.getElementById('devicesTableBody').addEventListener('click', async (e) => {
+      const btn = e.target.closest('.js-ping-btn');
+      if (!btn) return;
+      const row = btn.closest('tr[data-dev-id]');
+      const deviceId = row?.getAttribute('data-dev-id');
+      if (!deviceId) return;
+      btn.disabled = true;
+      btn.textContent = 'Pinging...';
+      try {
+        const res = await window.homebridge.request('/ping-device', { deviceId });
+        pingResults[deviceId] = res?.ok ? (res.latencyMs + ' ms OK') : ('Unreachable');
+        renderDevicesTable(currentData.devices || []);
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     document.getElementById('btnPauseCloud').addEventListener('click', () => {
       sendCloudControl({ action: 'pause' });
@@ -752,10 +1163,10 @@
     document.getElementById('btnToggleSettings').addEventListener('click', () => {
       settingsVisible = !settingsVisible;
       if (settingsVisible) {
-        window.homebridge.showSchemaForm();
+        window.homebridge?.showSchemaForm?.();
         document.getElementById('btnToggleSettings').textContent = 'Hide Settings Form';
       } else {
-        window.homebridge.hideSchemaForm();
+        window.homebridge?.hideSchemaForm?.();
         document.getElementById('btnToggleSettings').textContent = 'Edit Plugin Settings';
       }
     });
@@ -768,7 +1179,7 @@
         el.classList.toggle('active', el === btn);
       }
       renderHistory();
-      window.homebridge.fixScrollHeight();
+      window.homebridge?.fixScrollHeight?.();
     });
 
     document.getElementById('searchBox').addEventListener('input', (e) => {
@@ -776,15 +1187,17 @@
       renderHistory();
     });
 
-    window.homebridge.addEventListener('ready', () => {
-      window.homebridge.showSchemaForm();
-      refreshDashboard(true);
-      setInterval(() => refreshDashboard(false), 4000);
-      setInterval(() => {
-        if (currentData && Array.isArray(currentData.devices) && currentData.devices.length > 0) {
-          renderDevices(currentData.devices);
-        }
-      }, 1000);
-    });
+    if (window.homebridge?.addEventListener) {
+      window.homebridge.addEventListener('ready', () => {
+        window.homebridge?.showSchemaForm?.();
+        refreshDashboard(true);
+        setInterval(() => refreshDashboard(false), 4000);
+        setInterval(() => {
+          if (currentData && Array.isArray(currentData.devices) && currentData.devices.length > 0) {
+            renderDevices(currentData.devices);
+          }
+        }, 1000);
+      });
+    }
   })();
 </script>
