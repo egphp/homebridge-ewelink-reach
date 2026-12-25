@@ -120,7 +120,7 @@ Configure visually in the **Homebridge Config UI** (no manual JSON required), or
 
 ## Support & Companion Integrations
 
-- **Scrypted NVR Companion Plugin:** [`@ewelink-reach/scrypted`](https://github.com/egphp/scrypted-ewelink-reach)
+- **Scrypted NVR Companion Plugin:** [`scrypted-ewelink-reach`](https://github.com/egphp/scrypted-ewelink-reach)
 - **Manage Reach Pro Keys:** [egphp.com/account](https://egphp.com/account/services.php)
 - **Bug Reports & Feature Requests:** [GitHub Issues](https://github.com/egphp/homebridge-ewelink-reach/issues)
 

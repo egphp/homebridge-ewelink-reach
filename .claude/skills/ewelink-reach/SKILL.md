@@ -16,7 +16,7 @@ description: Architecture, Free Core + zero-tracking Ed25519 v3 Reach Pro licens
   - `public` (Public for Homebridge Verified): `https://github.com/egphp/homebridge-ewelink-reach.git`
 - **npm Packages**:
   - Homebridge / HOOBS: `homebridge-ewelink-reach` (`package.json` `"files"` allowlists only `lib/`, `homebridge-ui/`, `assets/`, `config.schema.json`, `README.md`, `LICENSE`)
-  - Scrypted NVR Companion: `@ewelink-reach/scrypted` (`/Users/michaeltawfik/dev/scrypted-ewelink-reach` -> `https://github.com/egphp/scrypted-ewelink-reach`)
+  - Scrypted NVR Companion: `scrypted-ewelink-reach` (`/Users/michaeltawfik/dev/scrypted-ewelink-reach` -> `https://github.com/egphp/scrypted-ewelink-reach`)
 - **Server (`egphp.com` — `/home/egphp/public_html`)**:
   - Ed25519 keypair: `/home/egphp/secrets/ewelink-reach-ed25519.key` (`0600`, private, server-only) & `.pub`
   - License & store engine: `inc/account/thabit.php` (tables: `thabit_subs`, `thabit_trials`, `thabit_bridges`, `thabit_logs`, `thabit_support`)
